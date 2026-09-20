@@ -13,7 +13,7 @@ on a disk.
 ```bash
 make roms     # rebuild the Apple ROM set from AppleWin and apple2js (once)
 make gui      # boot it in a window
-make test     # 568 assertions, headless, about eight minutes
+make test     # 586 assertions, headless, about eight minutes
 ```
 
 ---
@@ -44,6 +44,18 @@ XOR drawing, and text on the graphics screen.
 from the other they cancel and the interference is what remains.
 
 ![interference patterns](docs/images/demo-moire.png)
+
+**A star filled in one call**, and it is concave — `HPOLYF` fills any
+polygon by scanline, so a star or a letter C is no harder than a box.
+Beside it a triangle with a hole cut out, three Bézier curves sharing
+their ends, and thick rules, all from `SHAPES.FTH` on the Programs disk.
+
+![filled shapes and curves](docs/images/demo-star.png)
+
+**Turtle graphics**, the way Logo taught it: `FD`, `RT`, `PU`, `PD`, and a
+word that calls itself until the branches are too short to matter.
+
+![a fractal tree](docs/images/demo-tree.png)
 
 **Conway's Life**, on the lo-res screen — a random soup a dozen
 generations in, only the cells that changed repainted. The rules are four
@@ -217,10 +229,10 @@ page, because no bank switch can touch $0100.
 a file on the system disk before it becomes an error: type `MORE`, `MENU`,
 `SEE`, `DUMP`, `MARKER` or `RAMDISK` on any drive and the tool fetches
 itself, announces itself, and exists from then on. Adding a command to the
-OS is putting a file on the disk. The Programs disk carries three libraries
-the same way — `VALUE`/`TO`/`DEFER`/`IS`, the double-cell set from
-`2VARIABLE` to `DMAX`, and `COMPARE`/`SEARCH` — because the system disk is
-nearly full and the hook looks on both.
+OS is putting a file on the disk. The Programs disk carries six libraries
+the same way — `VALUE`/`DEFER`, the double-cell set, `COMPARE`/`SEARCH`,
+filled `SHAPES`, a `TURTLE`, and lo-res `GLINE`s — because the system disk
+is nearly full and the hook looks on both.
 
 **The OS writes to its own disk.** Lock, rename and delete all go through to
 the image, and MAME writes it back — delete a file inside the emulator and
@@ -247,6 +259,7 @@ demos — the ones above are the headline acts.
 | ![](docs/images/ex-paddle.png) **`PADDLE.FTH`** — the game port | ![](docs/images/console-primes.png) **`PRIMES.FTH`** — a sieve |
 | ![](docs/images/console-lang.png) **`LANG.FTH`** — the language itself | ![](docs/images/demo-bounce.png) **`BOUNCE.FTH`** — XOR animation |
 | ![](docs/images/demo-bands.png) **`GFX.FTH`** — fills and bands | ![](docs/images/console-help.png) **`HELP`** — the summary |
+| ![](docs/images/demo-koch.png) **`TURTLE.FTH`** — `KOCH`, the snowflake | ![](docs/images/demo-kaleido.png) **`GLINE.FTH`** — lo-res lines and circles |
 
 ## Licence
 
@@ -289,7 +302,7 @@ verifies every CRC.
 | `src/d2core.inc` | the Disk II driver: seek, read, write, 6-and-2 |
 | `src/diskii.inc` | Forth bindings for it (`DREAD`, `DWRITE`) |
 | `src/zp.inc` | zero page allocation |
-| `examples/*.FTH` | thirty-seven Forth programs — demos, tutorials, libraries, games and applications — put on the Programs disk by `make disk` |
+| `examples/*.FTH` | forty Forth programs — demos, tutorials, libraries, games and applications — put on the Programs disk by `make disk` |
 | `disk/*` | the plain text files that also go on it |
 | `docs/` | the language reference, tutorial, history and demo gallery |
 | `test/hirestest.s` | drives the graphics driver from plain assembly, no Forth |
@@ -613,7 +626,7 @@ Three kinds, in increasing order of how much of the system they need:
 |---|---|
 | `examples/hello.s` | 31 bytes of 6502 that prints a string through the monitor ROM. Where this started. |
 | `test/hirestest.s` | drives `hires.inc` directly — no Forth, no disk, just the screen driver and a diagonal. |
-| `examples/*.FTH` | thirty-seven Forth programs on the Programs disk — demos, a commented tutorial set, libraries, three games and four applications. |
+| `examples/*.FTH` | forty Forth programs on the Programs disk — demos, a commented tutorial set, libraries, three games and four applications. |
 
 Both assembly ones still build:
 
@@ -832,7 +845,7 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # everything: 123 cases, ~8 minutes
+make test                # everything: 127 cases, ~8 minutes
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
 ```
@@ -960,7 +973,7 @@ the console keeps its even columns in auxiliary memory, so anything reading
 ```bash
 make gui     # a window, at real speed, for using the machine
 make run     # headless: boots, screenshots, exits
-make test    # headless: 568 assertions, about eight minutes
+make test    # headless: 586 assertions, about eight minutes
 ```
 
 ### In a browser

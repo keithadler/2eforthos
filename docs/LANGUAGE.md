@@ -1,6 +1,6 @@
 # The 2E Forth OS language
 
-466 words built in, and thirty-three more in libraries on the Programs disk
+466 words built in, and fifty-eight more in libraries on the Programs disk
 that fetch themselves when named. This is the whole reference; `HELP` on the
 machine prints a condensed version of it.
 
@@ -154,7 +154,7 @@ Everything signed is those two with the signs taken off first and put back
 afterwards, because sign fixing is cheap and unsigned arithmetic is not.
 
 The rest of the double-cell set lives in `DOUBLE.FTH` on the Programs disk,
-and naming `DMAX`, `DMIN`, `D<`, `2VARIABLE` or `2CONSTANT` fetches it:
+and naming `DMAX` fetches it:
 
 | Word | Effect | |
 |---|---|---|
@@ -229,8 +229,8 @@ upward when the destination is below the source, downward when it is above.
 | `'` | `( -- xt )` looks up the next word |
 | `FORGET NAME` | throws away `NAME` and everything after it |
 
-And in `VALUE.FTH` on the Programs disk, fetched by naming `VALUE`, `TO`,
-`DEFER` or `IS`:
+And in `VALUE.FTH` on the Programs disk, fetched by naming `VALUE` or
+`DEFER`:
 
 | Word | | |
 |---|---|---|
@@ -566,6 +566,50 @@ memory, odd ones in main — so saving one to disk is two saves with
 selected: with `80STORE` set for the console, the same switch moves the text
 screen.
 
+### Filled shapes and curves
+
+`SHAPES.FTH` on the Programs disk, fetched by naming `SHAPES`. Filling is
+by horizontal spans, one per row, which the kernel draws in whole bytes.
+
+| Word | Effect | |
+|---|---|---|
+| `HTRI` | `( x1 y1 x2 y2 x3 y3 -- )` | a triangle, outlined |
+| `HTRIF` | `( x1 y1 x2 y2 x3 y3 -- )` | filled |
+| `HPOLYF` | `( addr n -- )` | a filled polygon of any shape, from `x y` pairs in memory as `HPOLY` takes them |
+| `HCURVE` | `( x0 y0 cx cy x1 y1 n -- )` | a quadratic curve from the first point to the last, pulled toward the middle one, as `n` pieces |
+| `HTHICK` | `( x1 y1 x2 y2 t -- )` | a line `t` pixels wide |
+| `STAR` | | the demonstration |
+
+`HPOLYF` is the scanline method — where every edge crosses each row,
+sorted, then a span between each pair — so a star or a letter C fills as
+readily as a box. Each edge includes its top end and excludes its bottom,
+which is what makes a corner count once rather than twice. `HCURVE` has no
+floating point in it: with `t = i/n` the Bézier weights are whole numbers
+over `n²`, and `*/` keeps each product in 32 bits.
+
+### Turtle graphics
+
+`TURTLE.FTH` on the Programs disk, fetched by naming `TURTLE`.
+
+| Word | Effect | |
+|---|---|---|
+| `TURTLE` | | graphics on and cleared, the turtle home, pen down |
+| `FD` `BK` | `( n -- )` | forward or back |
+| `RT` `LT` | `( deg -- )` | turn right or left |
+| `PU` `PD` | | pen up, pen down |
+| `HOME` | | to the centre, facing up |
+| `SETXY` | `( x y -- )` | go there, drawing if the pen is down |
+| `SETH` | `( deg -- )` | face that way: 0 is up, 90 is right |
+| `TX` `TY` `HEADING` | `( -- n )` | where it is, and which way it faces |
+| `SIN1024` `COS1024` | `( deg -- n )` | the sine and cosine, times 1024 |
+| `TREE` `KOCH` `SPIRAL` | | the demonstrations |
+
+Headings are whole degrees and the position is kept to a sixteenth of a
+pixel, so a hundred small turns do not drift. The sines come from a table
+of ninety-one values built when the library loads, with the ROM's `FSIN`
+once each; after that every move is integer arithmetic. A turtle that
+walks off the screen draws along its edge, because the kernel clamps.
+
 ## Text on the graphics screen
 
 | Word | Effect | |
@@ -596,6 +640,20 @@ forty-eight. `TEXT` brings the 80-column console back.
 | `GHLIN` | `( x1 x2 y -- )` | |
 | `GVLIN` | `( y1 y2 x -- )` | |
 | `GBAR` | `( x y n -- )` | a bar n tall, for charts |
+
+### Lo-res lines, boxes and circles
+
+`GLINE.FTH` on the Programs disk, fetched by naming `GLINE`. All of it
+goes through `GPLOT`, so `GCOLOR!` chooses the colour.
+
+| Word | Effect | |
+|---|---|---|
+| `GLINE` | `( x1 y1 x2 y2 -- )` | any slope |
+| `GBOX` | `( x1 y1 x2 y2 -- )` | filled |
+| `GFRAME` | `( x1 y1 x2 y2 -- )` | outlined |
+| `GCIRCLE` | `( x y r -- )` | outlined |
+| `GDOT` | `( x y -- )` | `GPLOT`, but nothing happens off the screen |
+| `KALEIDO` | | the demonstration |
 
 ## Sound and timing
 

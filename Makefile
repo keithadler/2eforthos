@@ -33,11 +33,10 @@ PROGFILES := $(wildcard examples/*.FTH)
 # The autoload hook maps an unknown word to WORD.FTH, so a library that
 # defines several words is cataloged under each name a person is likely to
 # type first -- the same arrangement SEE.FTH has on the system disk.  Each
-# alias is a copy, so only the words that announce a library get one.
-PROGALIAS := VALUE.FTH:TO.FTH VALUE.FTH:DEFER.FTH VALUE.FTH:IS.FTH \
-             DOUBLE.FTH:DMAX.FTH DOUBLE.FTH:DMIN.FTH DOUBLE.FTH:D<.FTH \
-             DOUBLE.FTH:2VARIABLE.FTH DOUBLE.FTH:2CONSTANT.FTH \
-             COMPARE.FTH:SEARCH.FTH
+# alias is a whole copy of the file, ten sectors or so, so a library gets
+# one: the name it announces itself by, and the one other word a person is
+# likeliest to reach for first.
+PROGALIAS := VALUE.FTH:DEFER.FTH DOUBLE.FTH:DMAX.FTH COMPARE.FTH:SEARCH.FTH
 PDSK      := build/programs.dsk
 # Generated into build/: the font is carved out of the Apple character ROM,
 # and the boot source is src/system.fth converted to a byte table.
@@ -184,6 +183,10 @@ $(DSK): $(BIN) $(BOOT1) build/bootsrc.bin $(DISKFILES) src/system.fth Makefile
 	@$(A2KIT) put -d $@ -f MARKER.FTH -t txt < disk/SEE.FTH
 	@python3 tools/mkdisk.py $@ $(BOOT1) $(BIN) build/bootsrc.bin
 	@$(A2KIT) catalog -d $@
+	@# The test suite saves files onto this disk, and the help file has a
+	@# way of growing until it cannot: refuse a system disk that has fewer
+	@# than six sectors free rather than find out from six failing cases.
+	@python3 tools/mkdisk.py --free $@ 6
 
 # -nothrottle lets the host run the 1 MHz 6502 flat out (~17x), so $(SECS)
 # emulated seconds cost about a second of wall clock.  Timing stays exact --

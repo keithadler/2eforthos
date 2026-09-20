@@ -3059,6 +3059,136 @@ TESTS = {
     stack 17 0
 """,
 
+
+# --- the graphics libraries on the Programs disk ---
+# Each loads by name, draws, and is checked by what landed in memory: a
+# hi-res row that must be lit and one that must not, or the text page for
+# the lo-res screen.  Row 96 of the hi-res screen starts at $2228; row 24
+# at $2C00 and row 175 at $2FD0 -- $2000 + $400*(y mod 8) + $80*((y/8) mod 8)
+# + $28*(y/64).
+"shapes-lib": """
+    drive 2
+    type SHAPES
+    wait 900
+    type HGR HCLS 3 HCOLOR 100 20 200 20 150 120 HTRIF
+    wait 120
+    nonzero 2228 40
+    type 400 150 480 20 540 150 24 HCURVE
+    wait 120
+    nonzero 23A8 80
+    type STAR
+    wait 600
+    nonzero 3380 40
+    nonzero 3ED0 40
+    type TEXT 140 60 HPOINT 0 100 HPOINT
+    stack 0 -1
+""",
+
+"turtle-lib": """
+    drive 2
+    type TURTLE
+    wait 900
+    type 90 SIN1024 0 COS1024 180 SIN1024 270 SIN1024
+    stack -1024 0 1024 1024
+    clear
+    type TURTLE 50 FD TX TY
+    stack 46 280
+    clear
+    type 90 RT 30 FD TX TY HEADING
+    stack 90 46 310
+    clear
+    type 45 LT 45 LT 45 LT HEADING
+    stack 315
+    clear
+    type TURTLE PU 280 96 SETXY PD 0 SETH 300 FD TX TY
+    stack -204 280
+    clear
+    type TEXT 280 191 HPOINT 280 50 HPOINT
+    stack -1 0
+    clear
+    type TREE
+    wait 2400
+    nonzero 3ED0 40
+    type TEXT 280 150 HPOINT
+    stack -1
+""",
+
+"gline-lib": """
+    drive 2
+    type GLINE
+    wait 900
+    type GR-FULL GCLS 15 GCOLOR! 0 0 39 47 GLINE 19 23 10 GCIRCLE
+    wait 120
+    nonzero 0400 40
+    type 5 GCOLOR! 10 10 20 20 GBOX
+    wait 120
+    type KALEIDO
+    wait 1200
+    nonzero 0480 40
+    type TEXT 50 0 GDOT 0 50 GDOT DEPTH
+    stack 0
+""",
+
+
+"shot-star": """
+    drive 2
+    wait 600
+    type SHAPES
+    wait 900
+    type STAR
+    wait 1800
+    nonzero 2350 80
+    shot
+""",
+"shot-tree": """
+    drive 2
+    wait 600
+    type TURTLE
+    wait 900
+    type TURTLE PU 280 96 SETXY PD 0 SETH 300 FD TX TY
+    stack -204 280
+    clear
+    type TEXT 280 191 HPOINT 280 50 HPOINT
+    stack -1 0
+    clear
+    type TREE
+    wait 2400
+    shot
+""",
+"shot-koch": """
+    drive 2
+    wait 600
+    type TURTLE
+    wait 900
+    type KOCH
+    wait 3000
+    shot
+""",
+"shot-kaleido": """
+    drive 2
+    wait 600
+    type GLINE
+    wait 900
+    type KALEIDO
+    wait 1500
+    shot
+""",
+
+
+"shapes-thick": """
+    drive 2
+    type SHAPES
+    wait 900
+    type HGR HCLS 3 HCOLOR 20 20 20 160 3 HTHICK 100 50 300 50 5 HTHICK
+    wait 120
+    type TEXT 21 100 HPOINT 19 100 HPOINT 200 52 HPOINT 200 48 HPOINT 200 45 HPOINT
+    stack 0 -1 -1 -1 -1
+    clear
+    type HGR HCLS 3 HCOLOR 3 22 TAT T." X" TEXT
+    wait 120
+    nonzero 2F50 80
+""",
+
 }
 
 

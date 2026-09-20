@@ -63,11 +63,10 @@ full, and the hook finds them there just the same:
 
 - **VALUE.FTH** — `VALUE`, `TO`, `+TO`, `DEFER`, `IS` and `ACTION-OF`: a
   variable you name to read, and a word whose action is chosen later.
-  Naming `VALUE`, `TO`, `DEFER` or `IS` fetches it.
+  Naming `VALUE` or `DEFER` fetches it.
 - **DOUBLE.FTH** — the rest of the double-cell set: `2CONSTANT`,
   `2VARIABLE`, `2ROT`, `D<`, `D=`, `DU<`, `DMAX`, `DMIN`, `D2*`, `D2/`,
-  `M+`, `D.R` and the others. Naming `DMAX`, `DMIN`, `D<`, `2VARIABLE` or
-  `2CONSTANT` fetches it.
+  `M+`, `D.R` and the others. Naming `DMAX` fetches it.
 - **COMPARE.FTH** — `COMPARE`, `SEARCH`, `/STRING` and `CMOVE>`: which
   string comes first, where one appears in another, and a copy that runs
   from the end. Naming `COMPARE` or `SEARCH` fetches it.
@@ -360,6 +359,406 @@ compiler already had.
   ENDCASE CR ;
 : DEMO FILLSQ SHOWSQ 1 NAME 2 NAME 3 NAME 9 NAME ;
 ." LOADED.  TYPE DEMO" CR
+```
+
+</details>
+
+---
+
+## STAR
+
+`examples/SHAPES.FTH` — type `SHAPES` and it fetches itself from the
+Programs disk; then `STAR` — or just type `STAR` after `SHAPES`.
+
+A five-pointed star filled in one call, a triangle with a triangular hole
+cut out of it, three curves sharing their ends, and two thick rules. The
+star is the point: it is concave, and `HPOLYF` fills it by scanline rather
+than by flood, so it does not care.
+
+![STAR](images/demo-star.png)
+
+<details>
+<summary>SHAPES.FTH</summary>
+
+```forth
+\ SHAPES.FTH -- filled triangles and polygons, curves, and thick lines.
+\
+\ GFXLIB draws outlines; this fills them.  A filled shape is a run of
+\ horizontal spans, one per row, and HLINE in the kernel draws a span in
+\ whole bytes, so filling is fast even from Forth: the work per row is a
+\ few divisions, not a pixel loop.
+\
+\ Type SHAPES and this loads itself.  Type STAR to see all of it.
+\
+\   HTRI     ( x1 y1 x2 y2 x3 y3 -- )   a triangle, outlined
+\   HTRIF    ( x1 y1 x2 y2 x3 y3 -- )   filled
+\   HPOLYF   ( addr n -- )              a filled polygon, any shape: the
+\                                       points are x y pairs in memory, as
+\                                       GFXLIB's HPOLY takes them
+\   HCURVE   ( x0 y0 cx cy x1 y1 n -- ) a quadratic curve from x0 y0 to
+\                                       x1 y1, pulled toward cx cy, drawn
+\                                       as n straight pieces (16 is plenty)
+\   HTHICK   ( x1 y1 x2 y2 t -- )       a line t pixels wide
+\   STAR     ( -- )                     the demonstration
+\
+\ HPOLYF is the scanline method: for each row, where every edge crosses
+\ it, sorted, and a span between each pair of crossings.  That handles a
+\ star, a letter C, anything -- concave shapes and holes alike.  The only
+\ limit is sixteen crossings on one row, which a polygon of sixteen points
+\ cannot exceed.
+
+\ Where the edge from (xa,ya) to (xb,yb) crosses row y.  Not for flat edges.
+VARIABLE EXA VARIABLE EYA VARIABLE EXB VARIABLE EYB
+: EDGEX ( xa ya xb yb y -- x )
+  >R EYB ! EXB ! EYA ! EXA !
+  R> EYA @ -  EXB @ EXA @ -  EYB @ EYA @ -  */  EXA @ + ;
+
+\ --- triangles -------------------------------------------------------------
+VARIABLE TX1 VARIABLE TY1 VARIABLE TX2 VARIABLE TY2 VARIABLE TX3 VARIABLE TY3
+VARIABLE TRY
+: HTRI ( x1 y1 x2 y2 x3 y3 -- )
+  TY3 ! TX3 ! TY2 ! TX2 ! TY1 ! TX1 !
+  TX1 @ TY1 @ TX2 @ TY2 @ HLINE2
+  TX2 @ TY2 @ TX3 @ TY3 @ HLINE2
+  TX3 @ TY3 @ TX1 @ TY1 @ HLINE2 ;
+\ The corners sorted by y, so 1 is the top and 3 the bottom.
+: TSWAP12 TX1 @ TX2 @ TX1 ! TX2 !  TY1 @ TY2 @ TY1 ! TY2 ! ;
+: TSWAP23 TX2 @ TX3 @ TX2 ! TX3 !  TY2 @ TY3 @ TY2 ! TY3 ! ;
+: TSORT
+  TY1 @ TY2 @ > IF TSWAP12 THEN
+  TY2 @ TY3 @ > IF TSWAP23 THEN
+  TY1 @ TY2 @ > IF TSWAP12 THEN ;
+\ One row: the long edge from 1 to 3 on one side, and on the other the
+\ edge from 1 to 2 above the middle corner or from 2 to 3 below it.
+: TROW ( y -- )
+  TRY !
+  TY1 @ TY3 @ = IF TX1 @ TX3 @ TRY @ HLINE EXIT THEN
+  TX1 @ TY1 @ TX3 @ TY3 @ TRY @ EDGEX
+  TRY @ TY2 @ < IF
+    TY1 @ TY2 @ = IF TX2 @ ELSE TX1 @ TY1 @ TX2 @ TY2 @ TRY @ EDGEX THEN
+  ELSE
+    TY2 @ TY3 @ = IF TX2 @ ELSE TX2 @ TY2 @ TX3 @ TY3 @ TRY @ EDGEX THEN
+  THEN
+  TRY @ HLINE ;
+: HTRIF ( x1 y1 x2 y2 x3 y3 -- )
+  TY3 ! TX3 ! TY2 ! TX2 ! TY1 ! TX1 !  TSORT
+  TY3 @ 1+ TY1 @ ?DO I TROW LOOP ;
+
+\ --- polygons, any shape ---------------------------------------------------
+VARIABLE PGA VARIABLE PGN VARIABLE PGY VARIABLE PGMIN VARIABLE PGMAX
+CREATE PGX 16 CELLS ALLOT  VARIABLE PGC       \ the crossings on one row
+: PG@ ( i -- x ) CELLS PGX + @ ;
+: PG! ( x i -- ) CELLS PGX + ! ;
+: PGPT ( i -- x y ) PGN @ MOD 2* CELLS PGA @ + 2@ SWAP ;
+\ Does the edge from point i to i+1 cross row PGY, and where?  An edge
+\ includes its top end and excludes its bottom, so a corner shared by two
+\ edges counts once -- twice would leave a gap at every corner that points
+\ up or down.
+: PGCROSS ( i -- )
+  DUP PGPT EYA ! EXA !  1+ PGPT EYB ! EXB !
+  EYA @ EYB @ = IF EXIT THEN
+  EYA @ EYB @ > IF EXA @ EXB @ EXA ! EXB !  EYA @ EYB @ EYA ! EYB ! THEN
+  PGY @ EYA @ < 0=  PGY @ EYB @ <  AND IF
+    EXA @ EYA @ EXB @ EYB @ PGY @ EDGEX  PGC @ PG!  1 PGC +!
+  THEN ;
+\ Insertion sort of the crossings: sixteen at most, usually two.
+: PGSORT
+  PGC @ 1 ?DO
+    I BEGIN DUP 0> IF DUP 1- PG@ OVER PG@ > ELSE 0 THEN WHILE
+      DUP PG@ OVER 1- PG@  2 PICK PG!  OVER 1- PG!  1-
+    REPEAT DROP
+  LOOP ;
+: PGROW ( -- )
+  0 PGC !
+  PGN @ 0 ?DO I PGCROSS LOOP
+  PGC @ 2 < IF EXIT THEN                \ nothing to fill on this row
+  PGSORT
+  PGC @ 1- 0 ?DO I PG@ I 1+ PG@ PGY @ HLINE 2 +LOOP ;
+\ The bottom row is never filled: every edge excludes its bottom end, so
+\ no edge crosses it, and the row above it has already drawn to its
+\ lowest corner.
+: HPOLYF ( addr n -- )
+  PGN ! PGA !  200 PGMIN !  -1 PGMAX !
+  PGN @ 0 ?DO I PGPT NIP DUP PGMIN @ MIN PGMIN ! PGMAX @ MAX PGMAX ! LOOP
+  PGMAX @ PGMIN @ ?DO I PGY ! PGROW LOOP ;
+
+\ --- curves ----------------------------------------------------------------
+\ A quadratic Bezier: at t the point is (1-t)^2 P0 + 2t(1-t) C + t^2 P1.
+\ With t = i/n the weights are whole numbers over n*n, and */ keeps each
+\ product in 32 bits, so there is no floating point in it.  n stays under
+\ 64 so that (n-i)^2 fits a cell.
+VARIABLE BX0 VARIABLE BY0 VARIABLE BCX VARIABLE BCY VARIABLE BX1 VARIABLE BY1
+VARIABLE BN VARIABLE BNN VARIABLE BI VARIABLE BK VARIABLE BPX VARIABLE BPY
+VARIABLE BP0 VARIABLE BC VARIABLE BP1
+: BW ( p0 c p1 -- v )                   \ one coordinate at step BI
+  BP1 ! BC ! BP0 !  BN @ BI @ - BK !
+  BP0 @ BK @ DUP * BNN @ */
+  BC @ BI @ BK @ * 2* BNN @ */ +
+  BP1 @ BI @ DUP * BNN @ */ + ;
+: HCURVE ( x0 y0 cx cy x1 y1 n -- )
+  64 MIN 1 MAX BN !  BN @ DUP * BNN !
+  BY1 ! BX1 ! BCY ! BCX ! BY0 ! BX0 !
+  BX0 @ BPX !  BY0 @ BPY !
+  BN @ 1+ 1 ?DO
+    I BI !
+    BX0 @ BCX @ BX1 @ BW  BY0 @ BCY @ BY1 @ BW
+    2DUP BPX @ BPY @ 2SWAP HLINE2
+    BPY ! BPX !
+  LOOP ;
+
+\ --- thick lines -----------------------------------------------------------
+\ t lines side by side, stepped across the line's narrower axis, which is
+\ good enough at this resolution and costs nothing the kernel does not
+\ already do fast.
+VARIABLE HKX1 VARIABLE HKY1 VARIABLE HKX2 VARIABLE HKY2 VARIABLE HKT VARIABLE HKF
+: HTHICK ( x1 y1 x2 y2 t -- )
+  1 MAX HKT ! HKY2 ! HKX2 ! HKY1 ! HKX1 !
+  HKX2 @ HKX1 @ - ABS  HKY2 @ HKY1 @ - ABS  < 0= HKF !   \ wider than tall?
+  HKT @ 0 ?DO
+    I HKT @ 2/ -                        ( off )
+    HKF @ IF HKX1 @ HKY1 @ 2 PICK + HKX2 @ HKY2 @ 4 PICK +
+    ELSE HKX1 @ OVER + HKY1 @ HKX2 @ 3 PICK + HKY2 @ THEN
+    HLINE2 DROP
+  LOOP ;
+
+\ --- a demonstration -------------------------------------------------------
+CREATE STARPTS 140 , 24 , 158 , 72 , 208 , 74 , 169 , 105 , 182 , 154 ,
+               140 , 126 , 98 , 154 , 111 , 105 , 72 , 74 , 122 , 72 ,
+: STAR
+  HGR HCLS 3 HCOLOR
+  STARPTS 10 HPOLYF                     \ a star, concave and filled in one go
+  260 150 330 40 400 150 HTRIF          \ a filled triangle
+  0 HCOLOR 300 130 330 90 360 130 HTRIF \ with a hole cut out of it
+  3 HCOLOR
+  420 150 480 20 540 150 24 HCURVE      \ three curves sharing an end
+  420 150 500 100 540 150 24 HCURVE
+  420 150 460 60 540 150 24 HCURVE
+  20 175 540 175 5 HTHICK               \ a thick rule
+  20 20 20 160 3 HTHICK
+  3 22 TAT T." SHAPES: HPOLYF HTRIF HCURVE HTHICK" ;
+." HTRI HTRIF HPOLYF HCURVE HTHICK -- TYPE STAR" CR
+```
+
+</details>
+
+---
+
+## TREE, KOCH and SPIRAL
+
+`examples/TURTLE.FTH` — type `TURTLE` and it fetches itself from the
+Programs disk; then `TREE`, `KOCH` or `SPIRAL`.
+
+Turtle graphics. `TREE` is a trunk and two smaller trees leaning off the
+top of it, a word that calls itself until the branches are too short to
+matter; `KOCH` is the snowflake, each side four sides a third the size;
+`SPIRAL` turns a degree more than a right angle each step.
+
+![TREE, KOCH and SPIRAL](images/demo-tree.png)
+
+<details>
+<summary>TURTLE.FTH</summary>
+
+```forth
+\ TURTLE.FTH -- turtle graphics, the way Logo taught a generation to draw.
+\
+\ A turtle has a position, a heading and a pen.  You tell it to go forward
+\ and to turn, and if the pen is down it leaves a line behind.  Curves
+\ come out of many short steps, and the interesting pictures come out of
+\ words that call themselves.
+\
+\ Type TURTLE and this loads itself.  Then TREE, KOCH or SPIRAL.
+\
+\   TURTLE   ( -- )      graphics on, cleared; the turtle home, pen down
+\   FD  BK   ( n -- )    forward or back n pixels
+\   RT  LT   ( deg -- )  turn right or left, in degrees
+\   PU  PD   ( -- )      pen up, pen down
+\   HOME     ( -- )      to the centre, facing up
+\   SETXY    ( x y -- )  go there (drawing, if the pen is down)
+\   SETH     ( deg -- )  face that way: 0 is up, 90 is right
+\   TX TY HEADING ( -- n ) where it is and which way it faces
+\   TREE KOCH SPIRAL  the demonstrations
+\
+\ Headings are whole degrees and positions are kept to a sixteenth of a
+\ pixel, so a hundred small turns do not drift the way rounding to whole
+\ pixels would.  Sines come from a table of ninety-one values built when
+\ this loads, using the ROM's FSIN once each; after that every move is
+\ integer arithmetic.  The screen edge is the kernel's business: a turtle
+\ that walks off it draws along the edge and comes back when told to.
+
+\ --- the sine table --------------------------------------------------------
+CREATE SINT 91 CELLS ALLOT
+: TPI ( -- ) 1 S>F FATN 4 S>F F* ;
+: TDEG>RAD ( -- ) TPI F* 180 S>F F/ ;
+: TF>S+ ( -- n ) 1 S>F 2 S>F F/ F+ F>S ;
+: TSINE-TABLE
+  91 0 DO I S>F TDEG>RAD FSIN 1024 S>F F* TF>S+ I CELLS SINT + ! LOOP ;
+TSINE-TABLE
+: SIN1024 ( deg -- n )                 \ sin, times 1024
+  360 MOD DUP 90 > IF
+    DUP 180 > IF
+      DUP 270 > IF 360 SWAP - CELLS SINT + @ NEGATE
+      ELSE 180 - CELLS SINT + @ NEGATE THEN
+    ELSE 180 SWAP - CELLS SINT + @ THEN
+  ELSE CELLS SINT + @ THEN ;
+: COS1024 ( deg -- n ) 90 + SIN1024 ;
+
+\ --- the turtle ------------------------------------------------------------
+VARIABLE TXF VARIABLE TYF VARIABLE THEAD VARIABLE TPEN
+: TX ( -- x ) TXF @ 8 + 16 / ;
+: TY ( -- y ) TYF @ 8 + 16 / ;
+: HEADING ( -- deg ) THEAD @ ;
+: PU 0 TPEN ! ;
+: PD -1 TPEN ! ;
+: SETH ( deg -- ) 360 MOD THEAD ! ;
+: RT ( deg -- ) THEAD @ + SETH ;
+: LT ( deg -- ) NEGATE RT ;
+\ Move to a new position in sixteenths, drawing the way if the pen is down.
+: TMOVE ( xf yf -- )
+  TX TY 2SWAP TYF ! TXF !
+  TPEN @ IF TX TY HLINE2 ELSE 2DROP THEN ;
+: FD ( n -- )
+  DUP THEAD @ SIN1024 64 */ TXF @ +
+  SWAP THEAD @ COS1024 64 */ NEGATE TYF @ +
+  TMOVE ;
+: BK ( n -- ) NEGATE FD ;
+: SETXY ( x y -- ) 16 * SWAP 16 * SWAP TMOVE ;
+: HOME PU 280 96 SETXY 0 SETH PD ;
+: TURTLE HGR HCLS 3 HCOLOR HOME ;
+
+\ --- demonstrations --------------------------------------------------------
+\ A tree: a trunk, then two smaller trees leaning off the top of it.  The
+\ word calls itself until the branches are too short to matter.
+: BRANCH ( n -- )
+  DUP 5 < IF DROP EXIT THEN
+  DUP FD
+  25 LT DUP 2 3 */ RECURSE
+  50 RT DUP 2 3 */ RECURSE
+  25 LT BK ;
+: TREE TURTLE PU 280 191 SETXY PD 0 SETH 62 BRANCH ;
+
+\ The Koch snowflake: each side is four sides a third the size with a bump
+\ in the middle, and each of those is four more, as deep as you like.
+: KSIDE ( n depth -- )
+  ?DUP 0= IF FD EXIT THEN
+  1- SWAP 3 / SWAP
+  2DUP RECURSE 60 LT 2DUP RECURSE 120 RT 2DUP RECURSE 60 LT RECURSE ;
+: KOCH TURTLE PU 190 60 SETXY PD 90 SETH 3 0 DO 180 3 KSIDE 120 RT LOOP ;
+
+\ A square spiral: a little further each step, and a degree more than a
+\ right angle, so it turns as it grows.
+: SPIRAL TURTLE 95 0 DO I 2* FD 91 RT LOOP ;
+." TURTLE FD BK RT LT PU PD HOME SETXY SETH -- TYPE TREE, KOCH OR SPIRAL" CR
+```
+
+</details>
+
+---
+
+## KALEIDO
+
+`examples/GLINE.FTH` — type `GLINE` and it fetches itself from the
+Programs disk; then `KALEIDO`.
+
+The lo-res screen, forty by forty-eight in sixteen colours: lines from
+the corners to a point that wanders, mirrored four ways, then circles and
+a frame in the colours left over.
+
+The picture is the one in this gallery taken on the colour monitor
+setting: every other shot here is black and white, because 560 pixels of
+double hi-res only read as pixels that way, but sixteen colours on the
+black-and-white monitor come out as sixteen stripe patterns.
+
+![KALEIDO](images/demo-kaleido.png)
+
+<details>
+<summary>GLINE.FTH</summary>
+
+```forth
+\ GLINE.FTH -- lines, boxes and circles on the lo-res screen.
+\
+\ The lo-res screen is forty by forty-eight blocks in sixteen colours, and
+\ the kernel draws it a block, a row or a column at a time.  This adds the
+\ shapes: any slope, a filled or outlined box, and a circle.  Everything
+\ goes through GPLOT, so GCOLOR! chooses the colour as usual.
+\
+\ Type GLINE and this loads itself.  Type KALEIDO to see it.
+\
+\   GLINE    ( x1 y1 x2 y2 -- )   a line of any slope
+\   GBOX     ( x1 y1 x2 y2 -- )   filled
+\   GFRAME   ( x1 y1 x2 y2 -- )   outlined
+\   GCIRCLE  ( x y r -- )         outlined
+\   GDOT     ( x y -- )           GPLOT, but nothing happens off the screen
+\   KALEIDO  ( -- )               the demonstration
+
+: GDOT ( x y -- )
+  DUP 0< OVER 47 > OR 2 PICK 0< OR 2 PICK 39 > OR IF 2DROP ELSE GPLOT THEN ;
+
+\ Bresenham, with the error term kept in the open: step the long axis one
+\ block at a time and the short axis whenever the error says so.
+VARIABLE LNX VARIABLE LNY VARIABLE LNX2 VARIABLE LNY2
+VARIABLE LNDX VARIABLE LNDY VARIABLE LNSX VARIABLE LNSY VARIABLE LNE
+: GLINE ( x1 y1 x2 y2 -- )
+  LNY2 ! LNX2 ! LNY ! LNX !
+  LNX2 @ LNX @ - ABS LNDX !  LNY2 @ LNY @ - ABS NEGATE LNDY !
+  LNX @ LNX2 @ < IF 1 ELSE -1 THEN LNSX !
+  LNY @ LNY2 @ < IF 1 ELSE -1 THEN LNSY !
+  LNDX @ LNDY @ + LNE !
+  BEGIN
+    LNX @ LNY @ GDOT
+    LNX @ LNX2 @ = LNY @ LNY2 @ = AND 0=
+  WHILE
+    LNE @ 2*                            ( e2 )
+    DUP LNDY @ < 0= IF LNDY @ LNE +! LNSX @ LNX +! THEN   \ e2 >= dy: step x
+    LNDX @ > 0= IF LNDX @ LNE +! LNSY @ LNY +! THEN       \ e2 <= dx: step y
+  REPEAT ;
+
+VARIABLE GFX1 VARIABLE GFY1 VARIABLE GFX2 VARIABLE GFY2
+: GBOX ( x1 y1 x2 y2 -- )
+  GFY2 ! GFX2 ! GFY1 ! GFX1 !
+  GFY1 @ GFY2 @ MAX 1+ GFY1 @ GFY2 @ MIN ?DO
+    GFX1 @ GFX2 @ 2DUP > IF SWAP THEN I GHLIN
+  LOOP ;
+: GFRAME ( x1 y1 x2 y2 -- )
+  GFY2 ! GFX2 ! GFY1 ! GFX1 !
+  GFX1 @ GFY1 @ GFX2 @ GFY1 @ GLINE
+  GFX2 @ GFY1 @ GFX2 @ GFY2 @ GLINE
+  GFX2 @ GFY2 @ GFX1 @ GFY2 @ GLINE
+  GFX1 @ GFY2 @ GFX1 @ GFY1 @ GLINE ;
+
+\ The midpoint circle: eight symmetric blocks per step, deciding at each
+\ whether the next block is straight on or a step in.
+VARIABLE GCX VARIABLE GCY VARIABLE GDX VARIABLE GDY
+VARIABLE GMX VARIABLE GMY VARIABLE GMD
+: GC8 ( dx dy -- )
+  GDY ! GDX !
+  GCX @ GDX @ + GCY @ GDY @ + GDOT   GCX @ GDX @ + GCY @ GDY @ - GDOT
+  GCX @ GDX @ - GCY @ GDY @ + GDOT   GCX @ GDX @ - GCY @ GDY @ - GDOT
+  GCX @ GDY @ + GCY @ GDX @ + GDOT   GCX @ GDY @ + GCY @ GDX @ - GDOT
+  GCX @ GDY @ - GCY @ GDX @ + GDOT   GCX @ GDY @ - GCY @ GDX @ - GDOT ;
+: GCIRCLE ( x y r -- )
+  DUP GMY ! 1 SWAP - GMD !  GCY ! GCX !  0 GMX !
+  BEGIN GMX @ GMY @ > 0= WHILE
+    GMX @ GMY @ GC8
+    GMD @ 0< IF GMX @ 2* 3 + GMD +!
+    ELSE GMX @ GMY @ - 2* 5 + GMD +!  -1 GMY +! THEN
+    1 GMX +!
+  REPEAT ;
+
+\ --- a demonstration -------------------------------------------------------
+\ Lines from the corners to a point that wanders, mirrored four ways so it
+\ comes out symmetrical, then circles and a frame in the colours left over.
+VARIABLE KX VARIABLE KY
+: KALEIDO
+  GR-FULL GCLS 7 RND-SEED!
+  20 0 DO
+    I 14 AND 1+ GCOLOR!
+    0 19 RND-RANGE KX !  0 23 RND-RANGE KY !
+    0 0 KX @ KY @ GLINE          39 0 39 KX @ - KY @ GLINE
+    0 47 KX @ 47 KY @ - GLINE    39 47 39 KX @ - 47 KY @ - GLINE
+  LOOP
+  15 GCOLOR! 19 23 8 GCIRCLE  13 GCOLOR! 19 23 16 GCIRCLE
+  9 GCOLOR! 1 1 38 46 GFRAME ;
+." GLINE GBOX GFRAME GCIRCLE GDOT -- TYPE KALEIDO" CR
 ```
 
 </details>

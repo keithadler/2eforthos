@@ -114,9 +114,25 @@ def reserve(disk, source):
     print(f"  reserved tracks 0-{last} before the filesystem was filled")
 
 
+def free_sectors(img):
+    """How many sectors the VTOC bitmap says are free."""
+    base = (VTOC_TRACK * SECTORS + VTOC_SECTOR) * SECTOR + VTOC_BITMAP
+    return sum(bin(img[base + t * 4] << 8 | img[base + t * 4 + 1]).count("1")
+               for t in range(35))
+
+
 def main(argv):
     if len(argv) == 4 and argv[1] == "--reserve":
         reserve(pathlib.Path(argv[2]), pathlib.Path(argv[3]))
+        return 0
+    if len(argv) == 4 and argv[1] == "--free":
+        free = free_sectors(pathlib.Path(argv[2]).read_bytes())
+        print(f"  {free} sectors free")
+        if free < int(argv[3]):
+            raise SystemExit(f"only {free} sectors free on {argv[2]}; the "
+                             f"suite needs room to save into -- trim the "
+                             f"help file or move something to the Programs "
+                             f"disk")
         return 0
     if len(argv) not in (4, 5):
         print(__doc__)
