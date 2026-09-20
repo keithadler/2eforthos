@@ -191,17 +191,27 @@ CommaCodeField:
 ; Input
 ; ---------------------------------------------------------------------------
 
-; Read the next sector of the system's own source into SRCBUF and point SRC
-; at it.  Carry set means there are none left.
+; Read the next sector of the system's own source and point SRC at it.
+; Carry set means there are none left.
 ;
-; The sectors are laid down consecutively from SRCTRACK with no interleave:
-; compiling one takes about a second and the disk turns five times in that,
-; so where the next sector sits makes no difference to how long it is waited
-; for.  X belongs to the Forth stack and the caller parks it.
+; The disk is read a track at a time, into the 4K at SRCBUF, and the
+; sectors are then handed out of that one by one.  It used to read one
+; sector per call, laid consecutively on the assumption that compiling a
+; sector took a second -- it takes a tenth of that now the dictionary is
+; hashed, so the next sector had always just gone by, and every one cost a
+; revolution to wait for.  A whole track costs about two.  Only the sectors
+; that hold source are asked for on the last track.  X belongs to the Forth
+; stack and the caller parks it.
 NextSrcSector:
         lda     SRCIDX
         cmp     #SRCSECS
         bcs     @none
+        and     #$0F
+        bne     @have                   ; still inside the track already read
+        ; The buffer is the hi-res page, which follows PAGE2 while 80STORE
+        ; is set, so make sure it is main memory being written.
+        bit     PAGE2OFF
+        lda     SRCIDX
         lsr     a                       ; sixteen sectors to the track
         lsr     a
         lsr     a
@@ -209,19 +219,26 @@ NextSrcSector:
         clc
         adc     #SRCTRACK
         sta     D2TRK
-        lda     SRCIDX
-        and     #$0F
-        sta     D2SEC
-        lda     #<SRCBUF
+        lda     #SRCSECS                ; sectors of source still to come;
+        sec                             ; the rest of the track is not ours
+        sbc     SRCIDX                  ; and reading it would only cost time
+        cmp     #16
+        bcc     :+
+        lda     #16
+:       jsr     D2Mask
+        lda     #0
         sta     D2PTR
         lda     #>SRCBUF
         sta     D2PTR+1
-        jsr     D2ReadSector
-        inc     SRCIDX
-        lda     #<SRCBUF
-        sta     SRC
-        lda     #>SRCBUF
+        jsr     D2ReadTrack
+@have:  lda     SRCIDX
+        and     #$0F
+        clc
+        adc     #>SRCBUF
         sta     SRC+1
+        lda     #0
+        sta     SRC
+        inc     SRCIDX
         clc
         rts
 @none:  lda     #0
@@ -381,25 +398,44 @@ ParseWord:
 ; ---------------------------------------------------------------------------
 
 ; A := bucket for the name at TMP1 of length WORDLEN
+; A := bucket for the name at TMP1/WORDLEN.  Sixty-four buckets, on the
+; first character doubled, the last character, and the length.  With
+; sixteen buckets on the first character and length alone, the average
+; lookup compared eighteen names and the worst chain was sixty-seven --
+; every word starting with a common letter at a common length shared a
+; bucket.  Folding the last character in spreads the same dictionary to
+; under five compares on average and fourteen at worst, measured on the
+; live word list.
 HashName:
         ldy     #0
         lda     (TMP1),y
+        asl     a
+        ldy     WORDLEN
+        dey
+        eor     (TMP1),y
         clc
         adc     WORDLEN
-        and     #$0F
+        and     #$3F
         rts
 
-; A := bucket for the header at UTMP
+; A := bucket for the header at UTMP, the same hash from the other side.
 HashHeader:
         ldy     #4
         lda     (UTMP),y
         and     #F_LENMASK
-        sta     FCHR
+        sta     FCHR                    ; the length
+        clc
+        adc     #4
+        tay
+        lda     (UTMP),y                ; the last character
+        sta     FFLAGS
         ldy     #5
-        lda     (UTMP),y
+        lda     (UTMP),y                ; the first
+        asl     a
+        eor     FFLAGS
         clc
         adc     FCHR
-        and     #$0F
+        and     #$3F
         rts
 
 ; ---------------------------------------------------------------------------
@@ -407,12 +443,12 @@ HashHeader:
 ;
 ; The definition chain runs newest to oldest, and FindWord needs each bucket
 ; in that same order, so this appends rather than prepends and keeps a tail
-; per bucket while it works.  A bucket's last entry keeps the zero link the
+; per bucket while it works.  Sixty-four buckets, two bytes each.  A bucket's last entry keeps the zero link the
 ; assembler already put there, so nothing needs terminating.
 ; ---------------------------------------------------------------------------
 BuildIndex:
         lda     #0
-        ldy     #31
+        ldy     #127
 @clear: sta     BUCKETS,y
         sta     BTAILS,y
         dey

@@ -2,7 +2,7 @@
 
 A Forth operating system for the Apple //e that **boots from its own sector
 and talks to the disk a nibble at a time** — no DOS on the floppy and none in
-memory. 441 words, an 80-column console, two graphics screens, floating
+memory. 466 words, an 80-column console, two graphics screens, floating
 point borrowed from the ROM, and a command set you extend by putting a file
 on a disk.
 
@@ -13,7 +13,7 @@ on a disk.
 ```bash
 make roms     # rebuild the Apple ROM set from AppleWin and apple2js (once)
 make gui      # boot it in a window
-make test     # 480+ assertions, headless, about fifteen minutes
+make test     # 568 assertions, headless, about eight minutes
 ```
 
 ---
@@ -217,7 +217,10 @@ page, because no bank switch can touch $0100.
 a file on the system disk before it becomes an error: type `MORE`, `MENU`,
 `SEE`, `DUMP`, `MARKER` or `RAMDISK` on any drive and the tool fetches
 itself, announces itself, and exists from then on. Adding a command to the
-OS is putting a file on the disk.
+OS is putting a file on the disk. The Programs disk carries three libraries
+the same way — `VALUE`/`TO`/`DEFER`/`IS`, the double-cell set from
+`2VARIABLE` to `DMAX`, and `COMPARE`/`SEARCH` — because the system disk is
+nearly full and the hook looks on both.
 
 **The OS writes to its own disk.** Lock, rename and delete all go through to
 the image, and MAME writes it back — delete a file inside the emulator and
@@ -225,8 +228,9 @@ the image, and MAME writes it back — delete a file inside the emulator and
 therefore boots a scratch copy so automated runs stay reproducible; `make gui`
 uses the real image, so changes you make interactively stick.
 
-Boot takes about 31 emulated seconds, most of it compiling the system's own
-Forth source (see *Boot cost* below).
+Boot takes about 17 emulated seconds, down from 37: a third of it loading
+the kernel and the system's source, a third compiling that source, and the
+rest Apple's own ROM and the catalog (see *Boot cost* below).
 
 ## The rest of the gallery
 
@@ -285,7 +289,7 @@ verifies every CRC.
 | `src/d2core.inc` | the Disk II driver: seek, read, write, 6-and-2 |
 | `src/diskii.inc` | Forth bindings for it (`DREAD`, `DWRITE`) |
 | `src/zp.inc` | zero page allocation |
-| `examples/*.FTH` | thirty-four Forth programs — demos, tutorials, libraries, games and applications — put on the Programs disk by `make disk` |
+| `examples/*.FTH` | thirty-seven Forth programs — demos, tutorials, libraries, games and applications — put on the Programs disk by `make disk` |
 | `disk/*` | the plain text files that also go on it |
 | `docs/` | the language reference, tutorial, history and demo gallery |
 | `test/hirestest.s` | drives the graphics driver from plain assembly, no Forth |
@@ -293,6 +297,8 @@ verifies every CRC.
 | `tools/contest.py` | the console test suite — types Forth, checks machine state |
 | `tools/contest.lua` | the MAME side of it: types lines at a pace the machine can keep up with, and reads the screen back |
 | `tools/words.lua` | prints every name in the live dictionary |
+| `tools/timeline.lua` | the program counter once a frame, as a timeline: which phase of the boot is costing what |
+| `tools/lcend.lua` | exactly where the system's dictionary ends in the language card |
 | `tools/mkdisk.py` | lays the boot loader, kernel and source at fixed sectors, and reserves them |
 | `tools/fetch-roms.py` | rebuilds the MAME ROM set from AppleWin and apple2js |
 | `tools/mkfont.py` | carves a 7x8 font out of the Apple character ROM |
@@ -321,7 +327,7 @@ compiling. It reaches back into Forth through `DoRun`, a two-cell thread
 holding the word to run followed by a primitive that restores `IP` and
 `RTS`es to the assembly caller.
 
-310 words. `/` `MOD` `/MOD` `*/MOD` and `FM/MOD` are **floored** — the
+466 words. `/` `MOD` `/MOD` `*/MOD` and `FM/MOD` are **floored** — the
 quotient rounds toward negative infinity and the remainder takes the sign of
 the divisor, so `-10 3 /MOD` gives 2 and −4. `SM/REM` truncates toward zero
 instead, and is there when that is what you want.
@@ -474,6 +480,29 @@ Disk II directly — phase stepping, 4-and-4 address fields, 6-and-2 data — an
 writes. A DOS 3.3 *filesystem* is still what is on the floppy, so the image
 stays readable by anything else; what went away is DOS the program.
 
+**The nibbles are decoded as they arrive**, the way RWTS did it: each disk
+byte is looked up in a 256-byte table and exclusive-ored into the running
+value inside the read loop, about twenty cycles of the thirty-two between
+bytes, and only the join — putting the two low bits from the auxiliary bytes
+back under the six from the main ones — waits until the sector has gone by.
+That join is DOS's shift-and-rotate, in place, about eight milliseconds. The
+driver used to read the nibbles raw and decode afterwards, which was easier
+to be sure of and cost a whole revolution per sector: by the time the decode
+finished, the next sector had passed.
+
+**Whole tracks, in whatever order the sectors come round.** `D2ReadTrack`
+takes a bitmap of the sectors wanted and reads each as its address field
+goes by, so the order they were laid in stops mattering and there is no
+interleave to choose. The boot loader reads the kernel that way, the kernel
+reads its own source that way, and `TCACHE` reads the catalog track that way
+for `CATLOAD` — fifteen single-sector reads, each of which missed the next
+sector because the Forth between them outlasted the gap, became one read of
+the track.
+
+The first field after a seek reads badly often enough that the driver waits
+ten milliseconds for the head to settle when it has moved — cheaper than the
+revolution the retry would cost.
+
 Everything above sector level is Forth. `CATLOAD` walks the catalog: the VTOC
 at track 17 sector 0 names the first catalog sector, each catalog sector names
 the next, entries are 35 bytes each starting at offset `$0B`, a `$00` first
@@ -584,7 +613,7 @@ Three kinds, in increasing order of how much of the system they need:
 |---|---|
 | `examples/hello.s` | 31 bytes of 6502 that prints a string through the monitor ROM. Where this started. |
 | `test/hirestest.s` | drives `hires.inc` directly — no Forth, no disk, just the screen driver and a diagonal. |
-| `examples/*.FTH` | thirty-four Forth programs on the Programs disk — demos, a commented tutorial set, libraries, three games and four applications. |
+| `examples/*.FTH` | thirty-seven Forth programs on the Programs disk — demos, a commented tutorial set, libraries, three games and four applications. |
 
 Both assembly ones still build:
 
@@ -645,10 +674,10 @@ session.
 |---|---|
 | `$0400-$07FF` | the text screen, in **both** banks — even columns in aux, odd in main |
 | `$0800-$0CFF` | sector buffers: raw sector, VTOC, track/sector list, disk nibbles |
-| `$0D00-$0FFF` | one sector of boot source while booting; scratch and `PAD` after |
+| `$0D00-$0FFF` | scratch, and `PAD` |
 | `$1000-$186F` | the parsed catalog, 36 bytes per file |
 | `$1870-$1FFF` | every buffer that would otherwise ship as zeros in the image — hash buckets, flood seed stacks, line buffers, disk decode table, float stack (the whole map is in `src/kernel.inc`) |
-| `$2000-$3FFF` | hi-res page 1 — in **both** banks; aux and main interleave byte by byte to make 560 pixels per row |
+| `$2000-$3FFF` | hi-res page 1 — in **both** banks; aux and main interleave byte by byte to make 560 pixels per row. While booting, the first 4K of main holds a track of the system's source |
 | `$4000-$7FB5` | the kernel |
 | `$7FB6-$BFFF` | the user's dictionary, growing upward — 16,458 bytes |
 | `$D000-$FD3F` | the system's own dictionary, in the language card |
@@ -662,7 +691,8 @@ The big one was the system's own source. `system.fth` used to be assembled
 into the image as a byte table: **nearly ten kilobytes of text**, read
 exactly once at cold start and then dead weight for the rest of the session,
 in the same 32K the dictionary had to grow into. It now lives on the disk at
-fixed sectors and the kernel streams it a sector at a time into `$0D00` — see
+fixed sectors and the kernel reads it a track at a time into the hi-res page,
+which nothing wants until `HGR` — see
 [Streaming the source](#streaming-the-source). That is worth 9.9K.
 
 Everything past `$186F` — `CATBUF` is page-aligned but only sixty records
@@ -678,8 +708,11 @@ flood fill would have quietly destroyed every disk read until the next boot
 and then read.
 
 **A fresh boot now leaves 16,458 bytes free.** The system's dictionary in
-the language card is the scarcer resource these days: it reaches `$FD3F` of
-a `$FFF9` ceiling, so about 700 bytes remain for the system to grow into.
+the language card is the scarcer resource these days: it ends at `$FE42` of
+a `$FFF9` ceiling, so 439 bytes remain for the system to grow into. That
+figure comes from `tools/lcend.lua`, which finds the last word's `EXIT`;
+sampling `DP` once a frame, which is what it replaced, was wrong by hundreds
+of bytes in either direction depending on what the last frame compiled.
 
 Zero page: `$00-$4F` is left alone — the monitor's text window state and the
 80-column firmware's own variables live there, and the console calls both on
@@ -693,14 +726,17 @@ random: a mistyped line has to produce an error, not a crash.
 ## Streaming the source
 
 The kernel does not contain `system.fth`. It contains a routine that reads
-it, a sector at a time, from fixed tracks the filesystem is not allowed to
-touch.
+it, a track at a time, from fixed tracks the filesystem is not allowed to
+touch, and compiles it out of the buffer.
 
 `tools/mkboot.py` packs the source into 256-byte sectors with **no line
 crossing a boundary**, so the reader never has to hold a partial one: a zero
 byte means this sector is finished. `tools/mkdisk.py` lays them from track 8,
-consecutively — a sector takes about a second to compile and the disk turns
-five times in that, so spacing them out would buy nothing.
+consecutively. They used to be read one at a time on the assumption that a
+sector took about a second to compile; once the dictionary was hashed it
+took a tenth of that, the next sector had always just gone by, and every one
+cost a revolution to wait for — nineteen seconds of the boot, found by
+`tools/timeline.lua`. A track costs about two revolutions to read whole.
 
 `Refill` already preferred a source pointer to the keyboard. All that changed
 is what happens when that source runs out: instead of dropping to the
@@ -729,29 +765,61 @@ Three things had to be got right, and none was:
   exactly five arguments.** Adding a sixth silently dropped the kernel to
   interleave 3 while the boot loader still read it at 5, which loads a
   kernel made of the right sectors in the wrong order — and that boots far
-  enough to be confusing.
+  enough to be confusing. There is no interleave any more: the track reader
+  takes sectors in whatever order they arrive, so the question went away
+  rather than being answered.
 
 ## Boot cost
 
-About 18 emulated seconds, nearly all of it compiling `system.fth`. The
-history is worth recording, because two of the three attempts at this were
-aimed at the wrong thing:
+About 17 emulated seconds to the prompt, from 37. `tools/timeline.lua`
+samples the program counter once a frame and prints every sample with its
+frame number, so the boot reads as phases rather than a histogram; the
+phases before and after, in emulated seconds:
 
-- **Indexing the dictionary** cut compiling from ~28s to ~11s. `FindWord` was
-  a linear scan of a linked list that reached ~210 entries, and the kernel
-  primitives are defined first, so every lookup of `+` or `@` walked the whole
-  chain. It is now hashed into 16 buckets on the first character and length.
-- **Bypassing DOS's file manager** to load the kernel produced no measurable
-  gain, because loading was never the cost.
-- **Dropping DOS entirely** — a boot sector that pulls the kernel off track 0
-  with the system's own Disk II driver — took ~24s off the front, because a
-  DOS boot cost the same whether it then ran a 2-sector binary or a 15K one.
-  It also handed back the 10K DOS occupied at `$9600-$BFFF`.
+| | before | after |
+|---|---:|---:|
+| Apple's ROM, before the loader runs | 1.7 | 1.7 |
+| loading the kernel | 8.8 | 4.9 |
+| waiting on the disk for the source and the catalog | 19.0 | 4.2 |
+| compiling the source | 9.0 | 5.9 |
+| **prompt** | **37.5** | **16.7** |
 
-Removing the windowing environment took the image from 23233 bytes to 15577
-and the boot from ~28 emulated seconds to ~18. Filling the language back out
-to 310 words put it at 24145 bytes and ~31 seconds — the extra time is
-compiling the Forth half of the word set, not loading it.
+The README used to say the boot was "nearly all compiling", and it had been,
+before the dictionary was hashed. Afterwards it was nearly all waiting: the
+source sectors were laid consecutively on the assumption that compiling one
+took a second, it took a tenth of that, and so the next sector had always
+just passed the head. Four things changed, in the order they were found:
+
+- **Decoding in the read loop**, and DOS's shift-and-rotate join, so a
+  sector is finished about eight milliseconds after it ends instead of
+  fifteen, and no longer a whole revolution.
+- **Whole-track reads**, for the kernel, the source, and — through `TCACHE`
+  — the catalog, taking sectors in whatever order they come round. The
+  loader hands the kernel its head position and running motor, which
+  saves the kernel a recalibration and a spin-up wait, and carries none of
+  the driver's write side, so the PROM loads four sectors of it rather
+  than ten.
+- **Sixty-four hash buckets** on the first character, the last, and the
+  length, instead of sixteen on the first and the length: measured on the
+  live word list, the average lookup went from eighteen name compares to
+  under five and the worst chain from sixty-seven to fourteen. Compiling
+  the source went from nine seconds to six.
+- **The catalog read once as a track.** `CATLOAD` was fifteen single-sector
+  reads of track 17, each missing the next sector — about five seconds of
+  the boot, and the same again on every `DRIVE`, `DEL` and `SAVE`; `TCACHE`
+  reads the track and `DREAD` serves from it until `TCDROP`.
+
+What is left, honestly: the track reader catches five or six sectors a
+revolution rather than eight, so a track costs about three revolutions
+where two are possible — the join plus the search for the next field is a
+little longer than the gap. Decoding straight into the destination instead
+of through the buffer would take that out, and is the next thing to try.
+The earlier history is still worth keeping: indexing the dictionary cut
+compiling from ~28s to ~11s; bypassing DOS's file manager to load the kernel
+gained nothing, because loading was never the cost; and dropping DOS
+entirely — a boot sector that pulls the kernel off track 0 with the
+system's own driver — took ~24s off the front, because a DOS boot cost the
+same whether it then ran a 2-sector binary or a 15K one.
 
 `make gui SPEED=8` boots in about two seconds.
 
@@ -764,7 +832,7 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # everything: 118 cases, ~7 minutes
+make test                # everything: 123 cases, ~8 minutes
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
 ```
@@ -836,7 +904,7 @@ Compiling the system into the card rather than letting the dictionary run
 across the `$C000` hole means no definition can ever straddle it, which is
 the failure that arrangement would invite.
 
-**A fresh boot now leaves 18,205 bytes** — with 4.6K still spare in the card.
+**A fresh boot leaves 16,458 bytes** — with 439 spare in the card.
 
 ## Known issues
 
@@ -875,8 +943,13 @@ rather than driving MAME by hand.
 
 **`tools/pc.lua`** samples the program counter once a frame and prints the
 tail, which is how you find out where a hang is. **`tools/profile.lua`** does
-the same over a range and counts, for finding where the boot time goes. Map
-the addresses back with `build/forth.lbl`.
+the same over a range and counts, for finding where the boot time goes.
+**`tools/timeline.lua`** prints every sample with its frame number instead,
+so the boot reads as a sequence of phases rather than a histogram — which is
+how the boot turned out to be waiting on the disk between sectors rather
+than compiling. Map the addresses back with `build/forth.lbl`.
+**`tools/lcend.lua`** reports exactly where the system's dictionary ends in
+the language card.
 
 Reading characters off a screenshot is guesswork, and worse here than usual:
 the console keeps its even columns in auxiliary memory, so anything reading
@@ -887,8 +960,31 @@ the console keeps its even columns in auxiliary memory, so anything reading
 ```bash
 make gui     # a window, at real speed, for using the machine
 make run     # headless: boots, screenshots, exits
-make test    # headless: 273 assertions, about two minutes
+make test    # headless: 568 assertions, about eight minutes
 ```
+
+### In a browser
+
+[apple2js](https://github.com/whscullin/apple2js) runs the //e in a browser
+and takes a `.dsk` straight from a URL, which is the quickest way to hand
+the system to someone without MAME. It is also where the ROM set here comes
+from, so nothing extra is needed:
+
+```bash
+git clone https://github.com/whscullin/apple2js.git && cd apple2js
+git submodule update --init && npm install
+mkdir disks && cp /path/to/2eforthos/dist/*.dsk disks/
+npm start                       # serves the checkout at http://localhost:8080
+```
+
+Then open `apple2jse.html` and load each drive from its folder button, by
+URL: `http://localhost:8080/disks/2eforthos.dsk` in drive 1 and
+`programs.dsk` in drive 2. The address form
+`apple2jse.html#<drive-1 URL>|<drive-2 URL>` is meant to do both at once,
+but as of this writing apple2js loads every URL floppy into drive 1 — its
+`doLoadHTTP` drops the drive number on the way to `defaultLoadHttp`, a
+one-line fix if you want the address form. Boot takes real time there:
+about seventeen seconds.
 
 **Only `make gui` puts anything on the display.** `run` and `test` are
 automated — they have nothing to show anyone while they work, and a window

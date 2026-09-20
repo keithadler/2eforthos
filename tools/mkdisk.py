@@ -12,12 +12,18 @@ written in each address field.  DOS's skew maps between the two, so a chunk
 destined for physical sector P is written at logical position SKEW[P].  Get
 this wrong and every sector still reads back cleanly, just in the wrong order.
 
-    python3 tools/mkdisk.py disk.dsk boot1.bin forth.bin [interleave [src.bin]]
+    python3 tools/mkdisk.py disk.dsk boot1.bin forth.bin [src.bin]
 
 The last argument is the system's own Forth source, which the kernel streams
-a sector at a time rather than carrying in its image.  It goes at SRCTRACK,
-consecutively: a sector takes about a second to compile and the disk turns
-five times in that, so spacing them out would buy nothing.
+from the disk rather than carrying in its image.  It goes at SRCTRACK.
+
+Everything is laid consecutively -- sector n of an image at physical sector
+n mod 16 -- because nothing reads it one sector at a time any more.  The
+loader and the kernel both read a whole track and take the sectors in
+whatever order they come round, so the layout on the disk stops mattering.
+There used to be an interleave here, chosen so that decoding one sector
+finished before the next arrived; the driver now decodes in the read loop,
+and the track reader made the question moot.
 """
 
 import pathlib
@@ -51,19 +57,11 @@ def free_tracks_in(img, first, last):
             if img[base + t * 4] or img[base + t * 4 + 1]]
 
 
-def lay(img, image_bytes, track, label, interleave=1):
-    """Write a whole image from `track` onward.
-
-    interleave is the step the reader takes between successive sectors.  The
-    boot loader reads the kernel three apart, because decoding a sector takes
-    longer than the gap to the next one; consecutive placement would cost a
-    whole revolution per sector.  The PROM reads the boot block itself
-    consecutively, so that one stays at interleave 1.
-    """
+def lay(img, image_bytes, track, label):
+    """Write a whole image from `track` onward, consecutively."""
     chunks = [image_bytes[i:i + SECTOR] for i in range(0, len(image_bytes), SECTOR)]
     for index, chunk in enumerate(chunks):
-        within = index % SECTORS
-        put(img, track + index // SECTORS, (within * interleave) % SECTORS, chunk)
+        put(img, track + index // SECTORS, index % SECTORS, chunk)
     last = track + (len(chunks) - 1) // SECTORS
     for t in range(track, last + 1):
         mark_used(img, t)
@@ -120,7 +118,7 @@ def main(argv):
     if len(argv) == 4 and argv[1] == "--reserve":
         reserve(pathlib.Path(argv[2]), pathlib.Path(argv[3]))
         return 0
-    if len(argv) not in (4, 5, 6):
+    if len(argv) not in (4, 5):
         print(__doc__)
         return 2
     disk = pathlib.Path(argv[1])
@@ -132,13 +130,12 @@ def main(argv):
     boot = pathlib.Path(argv[2]).read_bytes()
     lay(img, boot, 0, "boot loader")
     kernel = pathlib.Path(argv[3]).read_bytes()
-    step = int(argv[4]) if len(argv) >= 5 else 3
-    used = lay(img, kernel, 1, "kernel", interleave=step)
+    used = lay(img, kernel, 1, "kernel")
     if used > SRCTRACK * SECTORS:
         raise SystemExit(f"kernel is {used} sectors and runs into the source "
                          f"at track {SRCTRACK}")
-    if len(argv) == 6:
-        source = pathlib.Path(argv[5]).read_bytes()
+    if len(argv) == 5:
+        source = pathlib.Path(argv[4]).read_bytes()
         # The same question the reserving pass asked.  If this ever answers
         # differently from what was reserved, files have already been written
         # where the source is about to go, so say so instead of laying it.
@@ -149,7 +146,7 @@ def main(argv):
                 f"boot source needs tracks {SRCTRACK}-{last} but the VTOC "
                 f"still calls {used} free -- the reserving pass and the "
                 f"source disagree, and files may be there")
-        lay(img, source, SRCTRACK, "boot source", interleave=1)
+        lay(img, source, SRCTRACK, "boot source")
 
     disk.write_bytes(bytes(img))
     return 0

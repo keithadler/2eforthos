@@ -11,12 +11,13 @@
 ;   $0400-$07FF   the text screen, in both banks -- the 80-column firmware
 ;                 puts even columns in aux and odd ones in main
 ;   $0800-$0CFF   sector buffers: raw sector, VTOC, T/S list, disk nibbles
-;   $0D00-$0FFF   one sector of boot source while booting; scratch after
+;   $0D00-$0FFF   scratch, and PAD
 ;   $1000-$186F   the parsed catalog, 36 bytes per file
 ;   $1870-$1FFF   uninitialized buffers, kept out of this image -- the one
 ;                 map of that region is in kernel.inc
 ;   $2000-$3FFF   hi-res page 1 -- in BOTH banks: aux and main interleave
-;                 byte by byte to make 560 pixels per row
+;                 byte by byte to make 560 pixels per row.  While booting,
+;                 the first 4K of main holds a track of the system's source
 ;   $4000-$BFFF   this kernel, then the dictionary growing upward
 ;
 ; The kernel is direct-threaded: a thread cell is a code field address and
@@ -101,6 +102,8 @@ ColdStart:
         jsr     PutStr
         jsr     BuildIndex              ; hash the built-in dictionary
         jsr     D2BuildTable            ; invert the 6-and-2 nibble table
+        lda     #$FF                    ; no catalog track cached
+        sta     TCTRK
         ; The system compiles itself into the language card, and the
         ; dictionary pointer comes back to main memory when it has finished.
         ; Nothing of the system is in the user's way afterwards: they get the

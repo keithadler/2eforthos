@@ -2927,6 +2927,138 @@ TESTS = {
     type 12 0 $0D00 RD
     stack -1
 """,
+
+# --- the libraries on the Programs disk that the autoload hook fetches ---
+# Each of these types the trigger word on a line of its own first: the hook
+# abandons the rest of the line while the file streams in and announces
+# itself, so the word only exists from the next line on.
+
+"value-to": """
+    drive 2
+    type VALUE
+    wait 600
+    type 5 VALUE FOO
+    type FOO
+    stack 5
+    clear
+    type 7 TO FOO FOO
+    stack 7
+    clear
+    type : BUMP 1 +TO FOO ; BUMP BUMP FOO
+    stack 9
+    clear
+    type : SET 3 TO FOO ; SET FOO
+    stack 3
+""",
+
+"defer-is": """
+    drive 2
+    type DEFER
+    wait 600
+    type DEFER HELLO
+    type : A 1 ; : B 2 ;
+    type ' A IS HELLO HELLO
+    stack 1
+    clear
+    type ' B IS HELLO HELLO
+    stack 2
+    clear
+    type : C ACTION-OF HELLO EXECUTE ; C
+    stack 2
+    clear
+    type : D ['] A IS HELLO ; D HELLO
+    stack 1
+""",
+
+"double-words": """
+    drive 2
+    type DMAX
+    wait 600
+    type 1 0 2 0 DMAX
+    stack 0 2
+    clear
+    type 1 0 2 0 DMIN
+    stack 0 1
+    clear
+    type -1 -1 1 0 D<
+    stack -1
+    clear
+    type 1 0 -1 -1 D<
+    stack 0
+    clear
+    type -1 -1 1 0 DU<
+    stack 0
+    clear
+    type 5 0 5 0 D=
+    stack -1
+    clear
+    type 3 0 D2*
+    stack 0 6
+    clear
+    type 6 0 D2/
+    stack 0 3
+    clear
+    type 1 0 5 M+
+    stack 0 6
+    clear
+    type 5 7 2CONSTANT FIVE7 FIVE7
+    stack 7 5
+    clear
+    type 2VARIABLE TWO 5 7 TWO 2! TWO 2@
+    stack 7 5
+    clear
+    type 1 2 3 4 5 6 2ROT
+    stack 2 1 6 5 4 3
+""",
+
+"compare-search": """
+    drive 2
+    type COMPARE
+    wait 600
+    type S" ABC" $0D00 SWAP CMOVE S" ABD" $0D10 SWAP CMOVE S" AB" $0D20 SWAP CMOVE
+    type $0D00 3 $0D00 3 COMPARE
+    stack 0
+    clear
+    type $0D00 3 $0D10 3 COMPARE
+    stack -1
+    clear
+    type $0D10 3 $0D00 3 COMPARE
+    stack 1
+    clear
+    type $0D20 2 $0D00 3 COMPARE
+    stack -1
+    clear
+    type S" HELLO WORLD" $0D30 SWAP CMOVE S" WORLD" $0D40 SWAP CMOVE S" MARS" $0D50 SWAP CMOVE
+    type $0D30 11 $0D40 5 SEARCH
+    stack -1 5 3382
+    clear
+    type $0D30 11 $0D50 4 SEARCH
+    stack 0 11 3376
+    clear
+    type $0D30 11 2 /STRING
+    stack 9 3378
+    clear
+    type $0D00 16 65 FILL 66 $0D00 C! $0D00 $0D01 8 CMOVE> $0D08 C@ $0D01 C@
+    stack 66 65
+""",
+
+# --- the catalog track cache ---
+# A cached sector reads back as the disk has it, the cache serves only the
+# track it holds, and a write to that track drops it.
+"catalog-cache": """
+    type 17 TCACHE 17 0 2048 DREAD
+    stack 0
+    clear
+    type 2049 C@
+    stack 17
+    clear
+    type 17 15 2048 DREAD 2048 C@ 2049 C@ 2050 C@
+    stack 14 17 0 0
+    clear
+    type TCDROP 17 0 2048 DREAD 2049 C@
+    stack 17 0
+""",
+
 }
 
 

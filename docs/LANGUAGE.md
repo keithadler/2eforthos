@@ -1,7 +1,8 @@
 # The 2E Forth OS language
 
-310 words. This is the whole reference; `HELP` on the machine prints a
-condensed version of it.
+466 words built in, and thirty-three more in libraries on the Programs disk
+that fetch themselves when named. This is the whole reference; `HELP` on the
+machine prints a condensed version of it.
 
 Notation is the usual Forth stack comment, `( before -- after )`, with the top
 of the stack on the right. `n` is a signed cell, `u` unsigned, `d` a
@@ -152,6 +153,28 @@ A double is two cells, low pushed first, so the high cell is the one on top.
 Everything signed is those two with the signs taken off first and put back
 afterwards, because sign fixing is cheap and unsigned arithmetic is not.
 
+The rest of the double-cell set lives in `DOUBLE.FTH` on the Programs disk,
+and naming `DMAX`, `DMIN`, `D<`, `2VARIABLE` or `2CONSTANT` fetches it:
+
+| Word | Effect | |
+|---|---|---|
+| `2CONSTANT NAME` | `( d -- )` at definition; the word pushes `d` | |
+| `2VARIABLE NAME` | two cells; the word pushes the address | for `2@` and `2!` |
+| `2ROT` `2NIP` `2TUCK` | the stack words, two cells at a time | |
+| `D0=` `D0<` | `( d -- f )` | |
+| `D=` `D<` | `( d1 d2 -- f )` | signed |
+| `DU<` | `( ud1 ud2 -- f )` | unsigned |
+| `DMAX` `DMIN` | `( d1 d2 -- d )` | |
+| `D2*` `D2/` | `( d -- d' )` | shift, sign kept |
+| `M+` | `( d n -- d' )` | add a single |
+| `D>S` | `( d -- n )` | the low cell |
+| `UD.` | `( ud -- )` | print unsigned |
+| `D.R` | `( d n -- )` | print right-aligned in `n` columns |
+
+`D<` compares the high cells first and the low cells only if those are
+equal. Subtracting and looking at the sign is shorter and wrong for values
+far apart, because the difference overflows.
+
 ## Logic and comparison
 
 | Word | Effect | |
@@ -205,6 +228,22 @@ upward when the destination is below the source, downward when it is above.
 | `IMMEDIATE` | marks the last definition to run while compiling |
 | `'` | `( -- xt )` looks up the next word |
 | `FORGET NAME` | throws away `NAME` and everything after it |
+
+And in `VALUE.FTH` on the Programs disk, fetched by naming `VALUE`, `TO`,
+`DEFER` or `IS`:
+
+| Word | | |
+|---|---|---|
+| `n VALUE NAME` | a variable that yields its value when named | |
+| `n TO NAME` | store into one | inside a definition too |
+| `n +TO NAME` | add to one | |
+| `DEFER NAME` | a word whose action is chosen later | unset, it aborts with a message |
+| `xt IS NAME` | choose its action | inside a definition too |
+| `ACTION-OF NAME` | `( -- xt )` the action chosen | |
+
+`TO`, `+TO`, `IS` and `ACTION-OF` are immediate: at the prompt they act at
+once, and inside a definition they compile the address and the store, so
+`: BUMP 1 +TO COUNT ;` means what it says.
 
 `CREATE ... DOES>` is how the language grows:
 
@@ -421,6 +460,24 @@ its capacitor has discharged, so a small reading returns early and leaves the
 shared timer still charged — and the next channel then reads back skewed by
 the first.
 
+## Comparing strings
+
+`COMPARE.FTH` on the Programs disk, fetched by naming `COMPARE` or
+`SEARCH`. A string is an address and a length, as everywhere else.
+
+| Word | Effect | |
+|---|---|---|
+| `COMPARE` | `( a1 l1 a2 l2 -- n )` | -1, 0 or 1: before, the same, or after |
+| `SEARCH` | `( a1 l1 a2 l2 -- a3 l3 f )` | find the second in the first: the tail from the match and true, or the first back and false |
+| `/STRING` | `( a l n -- a+n l-n )` | drop the first `n` characters |
+| `CMOVE>` | `( src dst n -- )` | copy from the end, so a region can move up over itself |
+
+`COMPARE` orders by character value, then by length, so a shorter string
+that matches the start of a longer one comes first -- dictionary order.
+One trap that is the language's rather than the library's: `S"` at the
+prompt has one buffer, so two quoted strings on one line are the same
+string. Put each somewhere of its own first.
+
 ## Floating point
 
 Five-byte floats on their own stack, eight deep, computed by Applesoft's own
@@ -566,7 +623,8 @@ accurate as the 1.023 MHz it assumes.
 
 ## The disk
 
-Every read and write is retried four times before it is called a failure. A
+Every read and write is retried sixteen times, a quarter second apart, before
+it is called a failure. A
 read straight after a write fails often enough to matter — the head has just
 been somewhere else and the sector comes round when it comes round — which is
 why DOS retried too. `DERR` holds the last error code.
@@ -597,6 +655,17 @@ pay nothing.
 | `DWRITE` | `( t s addr -- err )` | write one |
 | `DSEEK` | `( t -- )` | move the head |
 | `DRECAL` | | back to track 0 |
+| `TCACHE` | `( t -- )` | read a whole track into the memory above the dictionary, and serve `DREAD` from it |
+| `TCDROP` | | forget it |
+
+`TCACHE` is what makes the catalog affordable: fifteen sector reads of one
+track, each of which used to wait a revolution because the Forth between
+them outlasted the gap to the next sector, became one read of the track
+that takes two. `CATLOAD` takes the cache and drops it, and nothing outside
+that bracket is ever served from it -- the memory above `HERE` belongs to
+nobody, and a read the VTOC might silently take from a stale copy is how a
+filesystem gets corrupted. A write to the cached track drops it too, and if
+there is no room above `HERE` it does nothing and reads go to the disk.
 
 Sector numbers are DOS's, not the order they are written in — physical sector
 *P* of a track holds DOS sector `0,7,14,6,13,5,12,4,11,3,10,2,9,1,8,15`.
@@ -810,4 +879,5 @@ they are meant to be called.
 - No `EVALUATE`, and no nested input sources.
 - No vocabularies or wordlists.
 - No `BLOCK`/`LIST`; `LOAD` covers the need differently.
-- No floating point, and there will not be any.
+- Floating point is the ROM's: five-byte, called rather than written, and
+  there is no `3.14` at the prompt -- `S>F` is how you make a float.

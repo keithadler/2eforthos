@@ -58,6 +58,20 @@ system disk and fetches itself, from either drive.
   `LIB GFXLIB.FTH` loads it by name from either drive and puts your
   drive back, so a program on drive 2 can ask for it in one line.
 
+Three more live on the Programs disk, because the system disk is nearly
+full, and the hook finds them there just the same:
+
+- **VALUE.FTH** — `VALUE`, `TO`, `+TO`, `DEFER`, `IS` and `ACTION-OF`: a
+  variable you name to read, and a word whose action is chosen later.
+  Naming `VALUE`, `TO`, `DEFER` or `IS` fetches it.
+- **DOUBLE.FTH** — the rest of the double-cell set: `2CONSTANT`,
+  `2VARIABLE`, `2ROT`, `D<`, `D=`, `DU<`, `DMAX`, `DMIN`, `D2*`, `D2/`,
+  `M+`, `D.R` and the others. Naming `DMAX`, `DMIN`, `D<`, `2VARIABLE` or
+  `2CONSTANT` fetches it.
+- **COMPARE.FTH** — `COMPARE`, `SEARCH`, `/STRING` and `CMOVE>`: which
+  string comes first, where one appears in another, and a copy that runs
+  from the end. Naming `COMPARE` or `SEARCH` fetches it.
+
 ---
 
 ## LIFE

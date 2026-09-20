@@ -24,11 +24,14 @@
 ; is exclusive-ored with the one before, so a single misread corrupts the
 ; checksum at the end and the sector is rejected rather than silently wrong.
 ;
-; The nibbles are read into a buffer first and decoded afterwards.  Decoding
-; in the read loop is what real RWTS does, and it is why that code is written
-; to a cycle budget -- a new byte arrives every 32 cycles and there is no
-; waiting for it.  Reading first costs one buffer and removes the timing
-; constraint entirely.
+; The nibbles are decoded as they arrive, the way RWTS does it: each one is
+; looked up in a 256-byte table and exclusive-ored into the running value
+; inside the read loop, which comes to about twenty cycles of the thirty-two
+; between disk bytes.  Only the final join -- putting the two low bits from
+; the auxiliary bytes back under the six from the main ones -- waits until
+; the sector has gone by.  It used to read the nibbles raw and decode them
+; afterwards, which was easier to be sure of and cost a whole revolution per
+; sector: by the time the decode finished, the next sector had passed.
 ; ---------------------------------------------------------------------------
 
 D2BASE  = $C0E0                 ; slot 6
@@ -191,24 +194,41 @@ D2Read44:
         and     D2T44
         rts
 
-; D2ReadSector -- D2TRK/D2SEC into the 256 bytes at D2PTR.
-; Returns A = 0 on success, non-zero if it could not be read.
-D2ReadSector:
+; D2Prepare -- the motor, the head, and the track: what every read starts
+; with.  The head is recalibrated once, the first time anything is read,
+; because it is wherever whatever ran before us left it.
+D2Prepare:
         jsr     D2MotorOn
-        lda     D2READY                 ; the head is wherever whatever ran
-        bne     :+                      ; before us left it, so find track 0
-        jsr     D2Recal                 ; once before trusting D2CURTRK
+        lda     D2READY
+        bne     :+
+        jsr     D2Recal
         lda     #1
         sta     D2READY
-:       jsr     D2Seek
+:       lda     D2CURH                  ; did the head move?  If it did, let
+        lsr     a                       ; it settle before believing a data
+        cmp     D2TRK                   ; field: the first sector after a
+        php                             ; seek was reading badly and costing
+        jsr     D2Seek                  ; a revolution to come round again --
+        plp                             ; ten milliseconds is cheaper.
+        beq     :+
+        jsr     D2Delay
+        jsr     D2Delay
+:       rts
+
+; D2FindAddr -- the next address field on the track the head is over.
+; Returns carry clear with the sector number in A, or carry set once a few
+; revolutions' worth of bytes have gone by without one: counting *retries*
+; rather than bytes would give up in a fraction of a track, since most
+; bytes are not a prologue.  A field from the wrong track means the head is
+; not where it was believed to be, so the disk is believed instead and the
+; search starts again from a fresh seek.
+D2FindAddr:
         lda     D2Q7L                   ; make sure we are in read mode
         lda     D2Q6L
-        lda     #<32000                 ; a few revolutions' worth of bytes
-        sta     D2BUDGET                ; before concluding the sector is not
-        lda     #>32000                 ; there.  Counting *retries* rather
-        sta     D2BUDGET+1              ; than bytes would give up in a
-                                        ; fraction of a track, since most
-                                        ; bytes are not a prologue.
+        lda     #<32000
+        sta     D2BUDGET
+        lda     #>32000
+        sta     D2BUDGET+1
 @find:                                  ; address field prologue D5 AA 96
 @f1:    lda     D2Q6L
         bpl     @f1
@@ -232,16 +252,12 @@ D2ReadSector:
         lda     D2GOTTRK                ; noise -- believing it once sent the
         cmp     #35                     ; head off the end of the disk, because
         bcs     @nope                   ; @wrongtrack trusted the track number.
-        pla
-        cmp     D2SEC
-        bne     @spent
-        lda     D2GOTTRK
         cmp     D2TRK
-        beq     @found
-        jmp     @wrongtrack
+        bne     @wrongtrack
+        pla
+        clc
+        rts
 @nope:  pla
-        jmp     @spent
-
 @spent: lda     D2BUDGET                ; 16-bit decrement and test
         bne     :+
         dec     D2BUDGET+1
@@ -249,14 +265,33 @@ D2ReadSector:
         lda     D2BUDGET
         ora     D2BUDGET+1
         bne     @find
-        lda     #1                      ; not found
+        sec                             ; not found
         rts
+@wrongtrack:
+        pla
+        lda     D2GOTTRK                ; the head is not where we thought;
+        asl     a                       ; believe the disk and seek again
+        sta     D2CURH
+        jsr     D2Seek
+        jmp     D2FindAddr
 
-@found:
+; D2ReadData -- the data field that follows an address field, decoded into
+; the 256 bytes at D2PTR.  Returns A = 0 on success, 1 if no data field
+; turned up within a few bytes, 2 if the checksum failed.
+;
+; The decode happens in the read loop.  Each disk byte is a 6-bit value
+; exclusive-ored with the one before it, so undoing it is one table lookup
+; and one EOR against the running value, which the accumulator carries from
+; byte to byte: LDX from the latch, EOR the table, STA to the buffer, and
+; the loop bookkeeping, inside the thirty-two cycles before the next byte.
+; The trailing byte is the last plain value again, so the chain must come
+; back to zero exactly.  An invalid nibble finds $FF in the table and
+; poisons everything after it, and the checksum catches that too.
+D2ReadData:
         ldy     #40                     ; the data field follows within a few
         sty     D2CNT                   ; bytes; D5 AA AD
 @data:  dec     D2CNT
-        beq     @spent
+        beq     @nodata
 @d1:    lda     D2Q6L
         bpl     @d1
         cmp     #$D5
@@ -270,155 +305,167 @@ D2ReadSector:
         cmp     #$AD
         bne     @data
 
-        ; Straight into the buffers.  Each iteration is well inside the 32
-        ; cycles between disk bytes, so nothing is missed.
         ldy     #0
-@aux:   lda     D2Q6L
+        tya                             ; the chain starts from nothing
+@aux:   ldx     D2Q6L                   ; 22 cycles round, of 32
         bpl     @aux
+        eor     D2NIBDEC,x
         sta     D2NIBA,y
         iny
         cpy     #86
         bcc     @aux
         ldy     #0
-@main:  lda     D2Q6L
+@main:  ldx     D2Q6L                   ; 20 cycles round
         bpl     @main
+        eor     D2NIBDEC,x
         sta     D2NIBM,y
         iny
         bne     @main
-@ck:    lda     D2Q6L
+@ck:    ldx     D2Q6L
         bpl     @ck
-        sta     D2NIBC
-        jmp     D2Decode
-
-@wrongtrack:
-        lda     D2GOTTRK                ; the head is not where we thought;
-        asl     a                       ; believe the disk and seek again
-        sta     D2CURH
-        jmp     D2ReadSector
-
-; ---------------------------------------------------------------------------
-; D2Decode -- undo the 6-and-2 encoding in the buffers into D2PTR.
-; No timing pressure here: the sector has already been read.
-; ---------------------------------------------------------------------------
-D2Decode:
-        jmp     D2DecGo
-D2DecFail:                              ; kept up here so every check below
-        lda     #2                      ; is within branch range of it
+        eor     D2NIBDEC,x              ; must bring the chain back to zero
+        bne     @bad
+        jmp     D2Join
+@nodata:
+        lda     #1
         rts
-D2DecGo:
-        lda     #0
-        sta     D2CHK
-        ldy     #0
-@auxdec:
-        ldx     D2NIBA,y
-        lda     D2NIBDEC,x
-        cmp     #$FF
-        beq     D2DecFail
-        eor     D2CHK
-        sta     D2CHK
-        sta     D2NIBA,y                ; decoded in place
-        iny
-        cpy     #86
-        bcc     @auxdec
-
-        ldy     #0
-@maindec:
-        ldx     D2NIBM,y
-        lda     D2NIBDEC,x
-        cmp     #$FF
-        beq     D2DecFail
-        eor     D2CHK
-        sta     D2CHK
-        sta     D2NIBM,y
-        iny
-        bne     @maindec
-
-        ldx     D2NIBC                  ; the running exclusive-or must come
-        lda     D2NIBDEC,x              ; out equal to the trailing byte
-        cmp     #$FF
-        beq     D2DecFail
-        eor     D2CHK
-        bne     D2DecFail
-
-        ; Each auxiliary byte carries the low two bits of three data bytes,
-        ; and carries each pair the other way round, so a four-entry table
-        ; puts them back.  The three groups are unpicked separately because
-        ; their destinations are 86 apart.
-        lda     #0
-        sta     D2IDX
-@join1: ldy     D2IDX
-        lda     D2NIBM,y
-        asl     a
-        asl     a
-        sta     D2TMP
-        lda     D2NIBA,y
-        and     #$03
-        tax
-        lda     D2SWAP2,x
-        ora     D2TMP
-        sta     (D2PTR),y
-        inc     D2IDX
-        lda     D2IDX
-        cmp     #86
-        bcc     @join1
-
-        lda     #0
-        sta     D2IDX
-@join2: ldy     D2IDX
-        lda     D2NIBM+86,y
-        asl     a
-        asl     a
-        sta     D2TMP
-        lda     D2NIBA,y
-        lsr     a
-        lsr     a
-        and     #$03
-        tax
-        lda     D2SWAP2,x
-        ora     D2TMP
-        pha
-        lda     D2IDX
-        clc
-        adc     #86
-        tay
-        pla
-        sta     (D2PTR),y
-        inc     D2IDX
-        lda     D2IDX
-        cmp     #86
-        bcc     @join2
-
-        lda     #0
-        sta     D2IDX
-@join3: ldy     D2IDX
-        lda     D2NIBM+172,y
-        asl     a
-        asl     a
-        sta     D2TMP
-        lda     D2NIBA,y
-        lsr     a
-        lsr     a
-        lsr     a
-        lsr     a
-        and     #$03
-        tax
-        lda     D2SWAP2,x
-        ora     D2TMP
-        pha
-        lda     D2IDX
-        clc
-        adc     #172
-        tay
-        pla
-        sta     (D2PTR),y
-        inc     D2IDX
-        lda     D2IDX
-        cmp     #84                     ; 172+84 = 256; the last two auxiliary
-        bcc     @join3                  ; slots have no third byte to fill
-        lda     #0
+@bad:   lda     #2
         rts
 
-; The two bits arrive reversed.
+; D2ReadSector -- D2TRK/D2SEC into the 256 bytes at D2PTR.
+; Returns A = 0 on success, non-zero if it could not be read.
+D2ReadSector:
+        jsr     D2Prepare
+@again: jsr     D2FindAddr
+        bcs     @none
+        cmp     D2SEC
+        bne     @again
+        jsr     D2ReadData
+        cmp     #1                      ; no data field: look for it again
+        beq     @again
+        rts                             ; 0, or 2 for a bad checksum
+@none:  lda     #1
+        rts
+
+; D2ReadTrack -- every sector of D2TRK whose bit is set in D2NEED, into the
+; 4K at D2PTR: sector s lands at D2PTR + s*256, so D2PTR's low byte must be
+; zero.  Sectors are taken in whatever order they pass under the head, so
+; how they were laid on the disk makes no difference, and a track costs
+; about two revolutions: the join after each sector is longer than the gap
+; to the next one, so the next is usually caught on the way round again.
+; A sector that reads badly keeps its bit and is tried when it comes round;
+; the whole thing gives up after enough fields have gone by that it cannot
+; be waiting on a good one.  Returns A = 0, or 1 on giving up.
+D2ReadTrack:
+        jsr     D2Prepare
+        lda     D2PTR+1
+        sta     D2TBASE
+        lda     #0
+        sta     D2TRIES
+@next:  lda     D2NEED
+        ora     D2NEED+1
+        beq     @done
+        inc     D2TRIES
+        bmi     @fail                   ; 128 fields is eight revolutions
+        jsr     D2FindAddr
+        bcs     @fail
+        sta     D2TSEC
+        jsr     D2NeedBit               ; A := its bit, Y := which byte
+        and     D2NEED,y
+        beq     @next                   ; already have it
+        lda     D2TSEC
+        clc
+        adc     D2TBASE
+        sta     D2PTR+1
+        jsr     D2ReadData
+        bne     @next                   ; bad or missing: it will come round
+        jsr     D2NeedBit
+        eor     #$FF
+        and     D2NEED,y
+        sta     D2NEED,y
+        jmp     @next
+@done:  lda     #0
+        rts
+@fail:  lda     #1
+        rts
+
+; A := the bit for sector D2TSEC and Y := which byte of D2NEED it is in.
+D2NeedBit:
+        lda     D2TSEC
+        and     #7
+        tax
+        lda     D2BITS,x
+        ldy     #0
+        ldx     D2TSEC
+        cpx     #8
+        bcc     :+
+        iny
+:       rts
+
+D2BITS: .byte   1, 2, 4, 8, 16, 32, 64, 128
+
+; D2Mask -- D2NEED := the first A sectors of a track, 1..16.
+D2Mask:
+        tay
+        lda     #0
+        sta     D2NEED
+        sta     D2NEED+1
+@l:     sec
+        rol     D2NEED
+        rol     D2NEED+1
+        dey
+        bne     @l
+        rts
+
+; ---------------------------------------------------------------------------
+; D2Join -- the decoded six-bit values in the buffers into the 256 bytes at
+; D2PTR.  No timing pressure here, but it is on the critical path all the
+; same: the next sector's address field goes by 13 ms after this one's data
+; ends, and whatever is not finished by then costs another 12.5 ms waiting
+; for the one after.  The table-driven version took about 15 ms and caught
+; every third sector; this is the way DOS did it and takes about 8.
+;
+; Each auxiliary byte carries the low two bits of three data bytes, 86
+; apart, and carries each pair the other way round.  Shifting the auxiliary
+; byte right feeds those bits into the carry one at a time, and rotating a
+; data byte left twice pulls two of them in under its six -- lowest bit
+; first, which is exactly the reversal wanted.  The join happens in place
+; in the main buffer, which is then copied out.
+; ---------------------------------------------------------------------------
+D2Join:
+        ldx     #0                      ; X, because ROL abs,Y does not exist
+@j:     lda     D2NIBA,x
+        lsr     a
+        rol     D2NIBM,x
+        lsr     a
+        rol     D2NIBM,x
+        lsr     a
+        rol     D2NIBM+86,x
+        lsr     a
+        rol     D2NIBM+86,x
+        lsr     a
+        rol     D2NIBM+172,x
+        lsr     a
+        rol     D2NIBM+172,x
+        inx
+        cpx     #86
+        bcc     @j
+        ; The last two auxiliary slots have no third byte to fill, so for
+        ; them the third pair of rotations ran off the end of the main
+        ; buffer into the first two bytes of the auxiliary one -- which
+        ; follows it in both universes, and whose first two bytes were used
+        ; up eighty-four iterations ago.  Then out to where it was asked for.
+        ldy     #0
+@copy:  lda     D2NIBM,y
+        sta     (D2PTR),y
+        iny
+        bne     @copy
+        lda     #0
+        rts
+
+.ifndef BOOTLOADER
+; The two bits arrive reversed.  The reader undoes that with its rotations;
+; the writer still looks it up.
 D2SWAP2:
         .byte   0, 2, 1, 3
 
@@ -723,6 +770,9 @@ D2WriteSector:
 ; The decode table is the inverse of the 64 legal disk bytes, built once at
 ; cold start rather than stored: it is 256 bytes either way, and this way the
 ; only thing in the image is the 64-byte forward table.
+.endif  ; BOOTLOADER: the loader only reads, and the PROM loads it a
+        ; revolution per sector, so it carries none of the write side
+
 ; ---------------------------------------------------------------------------
 ; X is the Forth data stack pointer everywhere else in this system, so every
 ; entry point here parks it first -- the decode and the phase stepping both

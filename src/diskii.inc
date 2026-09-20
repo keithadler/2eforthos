@@ -84,7 +84,12 @@ D2NIBA  = $0C00
         inx
         inx
         stx     XSAV
-        jsr     D2WriteSector
+        lda     D2TRK                   ; the cache must not outlive a write
+        cmp     TCTRK                   ; to the track it holds
+        bne     :+
+        lda     #$FF
+        sta     TCTRK
+:       jsr     D2WriteSector
         ldx     XSAV
         sta     0,x
         lda     #0
@@ -105,6 +110,98 @@ D2NIBA  = $0C00
 LOG2PHYS:
         .byte   0, 13, 11, 9, 7, 5, 3, 1, 14, 12, 10, 8, 6, 4, 2, 15
 
+; ---------------------------------------------------------------------------
+; The catalog track cache.
+;
+; Reading the catalog is fifteen single-sector reads of the same track, and
+; each one missed: the Forth that parses a sector takes longer than the gap
+; to the next, so every sector cost a revolution to wait for -- five
+; seconds of the boot, and the same again on every DRIVE, DEL and SAVE.
+; TCACHE reads a whole track once, into the free memory above the
+; dictionary, and DREAD hands out sectors from it while it is there.
+;
+; It is deliberately short-lived.  Nothing owns the memory above HERE, so
+; anything that stages data there -- PICSAVE does -- would leave the cache
+; lying about the disk; and a cache the VTOC read might silently hit is how
+; a filesystem gets corrupted.  So CATLOAD takes it and drops it, and no
+; read outside that bracket can ever be served from it.  A write to the
+; cached track drops it too.  If there is no room above HERE, TCACHE does
+; nothing and every read goes to the disk as before.
+; ---------------------------------------------------------------------------
+        prim    "TCACHE", W_TCACHE, 0   ; track --
+        lda     0,x
+        sta     D2TRK
+        inx
+        inx
+        stx     XSAV
+        lda     #$FF
+        sta     TCTRK                   ; none, until it is all in
+        ; The buffer is the first free page above the dictionary -- or above
+        ; the kernel while the system is still compiling itself into the
+        ; language card, when everything above the kernel is free.
+        lda     DPV+1
+        cmp     #$C0
+        bcc     :+
+        lda     #>KERNEL_END
+:       clc
+        adc     #1
+        cmp     #$B0                    ; 4K below the I/O page, or nothing
+        bcs     @nope
+        sta     TCBASE
+        sta     D2PTR+1
+        lda     #0
+        sta     D2PTR
+        lda     #$FF
+        sta     D2NEED
+        sta     D2NEED+1
+        jsr     D2ReadTrack
+        ; whatever arrived is what there is; D2NEED keeps the bits that did not
+        lda     D2NEED
+        eor     #$FF
+        sta     TCHAVE
+        lda     D2NEED+1
+        eor     #$FF
+        sta     TCHAVE+1
+        lda     DPV
+        sta     TCDP
+        lda     DPV+1
+        sta     TCDP+1
+        lda     D2DRVN
+        sta     TCDRV
+        lda     D2TRK
+        sta     TCTRK
+@nope:  ldx     XSAV
+        NEXT
+
+        prim    "TCDROP", W_TCDROP, 0   ; --
+        lda     #$FF
+        sta     TCTRK
+        NEXT
+
+; Is D2TRK/D2SEC (physical) in the cache?  Carry set if it is.
+TCached:
+        lda     TCTRK
+        cmp     D2TRK
+        bne     @no
+        lda     TCDRV
+        cmp     D2DRVN
+        bne     @no
+        lda     TCDP                    ; the dictionary has not grown over it
+        cmp     DPV
+        bne     @no
+        lda     TCDP+1
+        cmp     DPV+1
+        bne     @no
+        lda     D2SEC
+        sta     D2TSEC
+        jsr     D2NeedBit
+        and     TCHAVE,y
+        beq     @no
+        sec
+        rts
+@no:    clc
+        rts
+
         prim    "DREAD", W_DREAD, 0     ; track sector addr -- err
         lda     0,x
         sta     D2PTR
@@ -122,8 +219,23 @@ LOG2PHYS:
         inx
         inx
         stx     XSAV
-        jsr     D2ReadSector
-        ldx     XSAV
+        jsr     TCached
+        bcc     @disk
+        lda     D2SEC                   ; from the cache: page TCBASE + sector
+        clc
+        adc     TCBASE
+        sta     UTMP+1
+        lda     #0
+        sta     UTMP
+        tay
+@copy:  lda     (UTMP),y
+        sta     (D2PTR),y
+        iny
+        bne     @copy
+        lda     #0
+        beq     @done
+@disk:  jsr     D2ReadSector
+@done:  ldx     XSAV
         sta     0,x
         lda     #0
         sta     1,x

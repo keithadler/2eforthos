@@ -15,10 +15,6 @@ PROG    ?= forth
 SRCDIR  ?= src
 ORG     ?= 0x4000
 VOLUME  ?= 254
-# Sectors the loader steps between reads.  Must be coprime with 16 so that
-# stepping still visits every sector.  Wider costs revolutions per track but
-# gives the six-and-two decode time to finish before the next one arrives.
-ILEAVE  ?= 5
 SECS    ?= 42
 
 A2KIT   := $(HOME)/.cargo/bin/a2kit
@@ -34,6 +30,14 @@ INCS    := $(wildcard src/*.inc)
 # floppy is free.
 DISKFILES := $(wildcard disk/*)
 PROGFILES := $(wildcard examples/*.FTH)
+# The autoload hook maps an unknown word to WORD.FTH, so a library that
+# defines several words is cataloged under each name a person is likely to
+# type first -- the same arrangement SEE.FTH has on the system disk.  Each
+# alias is a copy, so only the words that announce a library get one.
+PROGALIAS := VALUE.FTH:TO.FTH VALUE.FTH:DEFER.FTH VALUE.FTH:IS.FTH \
+             DOUBLE.FTH:DMAX.FTH DOUBLE.FTH:DMIN.FTH DOUBLE.FTH:D<.FTH \
+             DOUBLE.FTH:2VARIABLE.FTH DOUBLE.FTH:2CONSTANT.FTH \
+             COMPARE.FTH:SEARCH.FTH
 PDSK      := build/programs.dsk
 # Generated into build/: the font is carved out of the Apple character ROM,
 # and the boot source is src/system.fth converted to a byte table.
@@ -110,7 +114,7 @@ build/font.inc: roms/apple2p/341-0036.chr tools/mkfont.py | build
 	@python3 tools/mkfont.py $< $@ | head -1
 
 # The system's own source goes on the disk rather than into the image, and
-# the kernel streams it a sector at a time -- see tools/mkboot.py.
+# the kernel reads it a track at a time -- see tools/mkboot.py.
 build/srcsecs.inc build/bootsrc.bin &: src/system.fth tools/mkboot.py | build
 	@python3 tools/mkboot.py $< build/bootsrc.bin build/srcsecs.inc
 
@@ -122,11 +126,21 @@ build/%.o: $(SRCDIR)/%.s $(INCS) $(GENERATED) src/apple2.cfg | build
 
 # The boot loader replaces DOS entirely.  It has to know how big the kernel
 # is, so that comes from the linked binary.
-$(BOOTDIR)/kernsecs.inc: $(BIN) | build
+# The boot loader is sized for the kernel it loads, and it also hands the
+# kernel the drive state it has already paid for -- the head position and
+# the running motor -- so the kernel need not recalibrate and spin up again.
+# Two of those bytes are in the kernel image, at addresses only the linked
+# kernel knows, so they come out of its label file; the head position is a
+# fixed address in the kernel's memory map (src/kernel.inc), which is the
+# one place it is defined.
+$(BOOTDIR)/kernsecs.inc: $(BIN) src/kernel.inc | build
 	@mkdir -p $(BOOTDIR)
-	@printf 'KERNSECS = %s\nKERNILEAVE = %s\n' \
-	  $$(( ($$(wc -c < $(BIN)) + 255) / 256 )) '$(ILEAVE)' > $@
-	@echo "kernel is $$(( ($$(wc -c < $(BIN)) + 255) / 256 )) sectors, interleave $(ILEAVE)"
+	@{ printf 'KERNSECS = %s\n' $$(( ($$(wc -c < $(BIN)) + 255) / 256 )); \
+	   for sym in D2READY D2MOTRUN; do \
+	     printf 'K%s = $$%s\n' $$sym $$(awk -v s=".$$sym" '$$3 == s {print substr($$2, 3)}' build/$(PROG).lbl); \
+	   done; \
+	   printf 'KD2CURH = $$%s\n' $$(awk '$$1 == "D2CURH" && $$2 == "=" {print substr($$3, 2)}' src/kernel.inc); } > $@
+	@echo "kernel is $$(( ($$(wc -c < $(BIN)) + 255) / 256 )) sectors"
 
 $(BOOT1): boot/boot1.s $(BOOTDIR)/kernsecs.inc src/d2core.inc src/apple2.cfg | build
 	ca65 -g -I src -I $(BOOTDIR) -I build boot/boot1.s -o $(BOOTDIR)/boot1.o
@@ -148,11 +162,13 @@ disk: $(DSK) $(PDSK) dist
 # The Programs disk: a plain DOS 3.3 filesystem, no boot loader, no kernel,
 # no reserved tracks beyond what the format itself takes.  It is never
 # booted from, only mounted in drive 2.
-$(PDSK): $(PROGFILES)
+$(PDSK): $(PROGFILES) Makefile
 	@rm -f $@
 	$(A2KIT) mkdsk -v 253 -t do -o dos33 -d $@
 	@for f in $(PROGFILES); do \
 	   $(A2KIT) put -d $@ -f $$(basename $$f) -t txt < $$f; done
+	@for a in $(foreach a,$(PROGALIAS),'$(a)'); do \
+	   $(A2KIT) put -d $@ -f "$${a#*:}" -t txt < "examples/$${a%%:*}"; done
 	@$(A2KIT) catalog -d $@
 
 $(DSK): $(BIN) $(BOOT1) build/bootsrc.bin $(DISKFILES) src/system.fth Makefile
@@ -166,7 +182,7 @@ $(DSK): $(BIN) $(BOOT1) build/bootsrc.bin $(DISKFILES) src/system.fth Makefile
 	@# cataloged under each name a person will actually type
 	@$(A2KIT) put -d $@ -f DUMP.FTH -t txt < disk/SEE.FTH
 	@$(A2KIT) put -d $@ -f MARKER.FTH -t txt < disk/SEE.FTH
-	@python3 tools/mkdisk.py $@ $(BOOT1) $(BIN) $(ILEAVE) build/bootsrc.bin
+	@python3 tools/mkdisk.py $@ $(BOOT1) $(BIN) build/bootsrc.bin
 	@$(A2KIT) catalog -d $@
 
 # -nothrottle lets the host run the 1 MHz 6502 flat out (~17x), so $(SECS)

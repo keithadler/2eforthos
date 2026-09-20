@@ -208,8 +208,12 @@ VARIABLE NFILE VARIABLE NFREE VARIABLE CTRK VARIABLE CSEC VARIABLE ESRC
 \ A read that fails is not the end of the chain, and must not be taken for
 \ it: doing that reported a fraction of the disk as the whole of it, with an
 \ OK after it.  Say so instead.
+\ The whole of track 17 is read once, up front, and the sector reads below
+\ are served from that: fifteen reads that each waited a revolution became
+\ one that takes two.  The cache lives only for this word -- see TCACHE.
 : CATLOAD 0 NFILE !
-  17 0 SECBUF RD 0= IF DISKERR EXIT THEN
+  DRV @ 3 < IF 17 TCACHE THEN
+  17 0 SECBUF RD 0= IF DISKERR TCDROP EXIT THEN
   SECBUF 1+ C@ CTRK !  SECBUF 2 + C@ CSEC !
   BEGIN CTRK @ WHILE
     CTRK @ CSEC @ SECBUF RD 0= IF DISKERR 0 CTRK ! ELSE
@@ -218,7 +222,7 @@ VARIABLE NFILE VARIABLE NFREE VARIABLE CTRK VARIABLE CSEC VARIABLE ESRC
         DUP C@ 255 = IF DROP ELSE CATADD THEN THEN LOOP
       SECBUF 1+ C@ SECBUF 2 + C@ CSEC ! CTRK !
     THEN
-  REPEAT ;
+  REPEAT TCDROP ;
 
 \ free sectors, counted out of the VTOC's four-byte-per-track bitmap
 : BITS 0 SWAP 8 0 DO DUP 1 AND ROT + SWAP 2/ LOOP DROP ;
@@ -968,7 +972,7 @@ VARIABLE HDRV
 \ ." compiles an inline string, so it only says anything from inside a
 \ definition; at the top level it would build one nobody runs.
 : GREET PAGE
-  ." 2E FORTH OS  VERSION 1.0" CR
+  ." 2E FORTH OS  VERSION 1.1" CR
   ." 6502 DIRECT-THREADED FORTH   APPLE //e  "
   $1EAD C@ 64 * 64 + 0 <# #S #> TYPE ." K  80 COLUMNS" CR
   ." (C) 2026 KEITH ADLER" CR CR

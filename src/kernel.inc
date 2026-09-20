@@ -23,7 +23,8 @@ KSW     = $38                   ; and its input vector
 SETTXT  = $FB2F                 ; text mode, full window
 C3INIT  = $C300                 ; the //e's own 80-column firmware
 TIB     = $0200                 ; GETLN's line buffer is our terminal buffer
-SRCBUF  = $0D00               ; one sector of the boot source, while booting
+SRCBUF  = $2000               ; a track of the boot source, while booting: the
+                              ; hi-res page, which nothing wants until HGR
 
 PROMPT  = $33                   ; GETLN's prompt character
 INBUFSZ = 96                  ; a quoted string, or a typed line
@@ -41,8 +42,8 @@ INBUFSZ = 96                  ; a quoted string, or a typed line
 ; and the disk decode table was later allocated on top of them from another
 ; file, so a flood fill would have quietly destroyed every disk read until
 ; the next boot.  Allocate from this list, never around it.
-BUCKETS  = $1870                ; 32: hash chain heads, built at cold start
-BTAILS   = $1890                ; 32: BuildIndex's tails, dead after boot
+                                ; $1870-$18AF spare: the hash buckets were
+                                ; here while there were sixteen of them
 NUMBUF   = $18B0                ; 20: digits, emitted in reverse
 LVSTK    = $18C4                ; 32: pending LEAVEs while compiling
                                 ; $18E4-$18FF spare
@@ -101,7 +102,18 @@ PAGE2ON  = $C055                ; with 80STORE, which bank $0400-$07FF is
 PAGE2OFF = $C054
 CINVF    = $1EBA                ; console writes: inverse video?
 COFF     = $1EBB                ; and the byte offset within the row
-                                ; $1EBC-$1FFF spare
+D2TBASE  = $1EBC                ; the track reader's: the buffer's page,
+D2TSEC   = $1EBD                ; the sector in hand, how many fields have
+D2TRIES  = $1EBE                ; gone by, and which sectors are still
+D2NEED   = $1EBF                ; 2: wanted (a bit per sector)
+TCTRK    = $1EC1                ; the catalog track cache: which track ($FF
+TCDRV    = $1EC2                ; for none), on which drive, at which page,
+TCBASE   = $1EC3                ; the DP it was taken above, and which of
+TCDP     = $1EC4                ; 2: its sectors actually arrived
+TCHAVE   = $1EC6                ; 2
+                                ; $1EC8-$1EFF spare
+BUCKETS  = $1F00                ; 128: hash chain heads, built at cold start
+BTAILS   = $1F80                ; 128: BuildIndex's tails, dead after boot
 
 .macro  NEXT
         jmp     DoNext

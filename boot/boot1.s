@@ -23,8 +23,12 @@
 ; ---------------------------------------------------------------------------
 
 .include "kernsecs.inc"         ; KERNSECS, from the linked kernel's size
+BOOTLOADER = 1                  ; d2core.inc leaves its write side out
 
-BOOTSECS  = 10                  ; sectors of track 0 the PROM loads for us
+BOOTSECS  = 4                   ; sectors of track 0 the PROM loads for us.
+                                ; The PROM reads them one revolution apiece,
+                                ; so this is kept to what the loader needs;
+                                ; the assert at the end catches it growing.
 KERNTRK   = 1                   ; the kernel starts here
 KERNADDR  = $4000
 
@@ -53,6 +57,10 @@ D2TMP    = $130C
 D2IDX    = $130D
 D2VOL    = $130E
 D2NIBC   = $130F
+D2TBASE  = $1310                ; the track reader's
+D2TSEC   = $1311
+D2TRIES  = $1312
+D2NEED   = $1313                ; 2
 
 ; The driver expects these in zero page.  The kernel gets them from zp.inc;
 ; here they are declared directly, since none of the rest of that map applies.
@@ -61,10 +69,9 @@ D2PTR   = $FA
 
 ; Scratch, in the region the kernel will later use for its own buffers.
 LTRK    = $F0
-LSEC    = $F1
 LCNT    = $F2                   ; 2, sectors still to load
 LDEST   = $F4                   ; 2
-LCHUNK  = $F6                   ; sectors done on this track
+LCHUNK  = $F6                   ; sectors wanted from this track
 
         .segment "STARTUP"
 
@@ -82,9 +89,6 @@ Start:
         sta     LDEST+1
         lda     #KERNTRK
         sta     LTRK
-        lda     #0
-        sta     LSEC
-        sta     LCHUNK
 
         lda     #<KERNSECS              ; how many sectors to move
         sta     LCNT
@@ -101,49 +105,57 @@ Start:
         lda     #1
         sta     D2READY
 
-@next:  lda     LTRK
+        ; A track at a time, the sectors taken in whatever order they pass
+        ; under the head -- see D2ReadTrack.  It used to read one sector at
+        ; a time, stepping by an interleave chosen so that decoding one
+        ; finished before the next arrived, and still cost five revolutions
+        ; a track.  Decoding in the read loop and asking for the whole track
+        ; costs about two, and the order the kernel was laid in no longer
+        ; matters.  The last track is asked for only the sectors it holds.
+@track: lda     LTRK
         sta     D2TRK
-        lda     LSEC
-        sta     D2SEC
-        lda     LDEST
-        sta     D2PTR
         lda     LDEST+1
         sta     D2PTR+1
-        jsr     D2ReadSector
+        lda     #0
+        sta     D2PTR
+        lda     LCNT+1                  ; wanted from this track: min(left, 16)
+        bne     @full
+        lda     LCNT
+        cmp     #16
+        bcc     @part
+@full:  lda     #16
+@part:  sta     LCHUNK
+        jsr     D2Mask
+        jsr     D2ReadTrack
         cmp     #0
         bne     Failed
 
-        ; Sectors are taken three apart rather than consecutively.  Decoding
-        ; six-and-two takes longer than the 12.5ms between one sector and the
-        ; next, so reading 0,1,2,... misses every time and waits a whole
-        ; revolution -- about three sectors a second.  Stepping by three gives
-        ; the decode time to finish and still covers all sixteen, because 3
-        ; and 16 are coprime, in three revolutions instead of sixteen.
-        inc     LDEST+1                 ; one sector is one page
-        lda     LSEC
+        lda     LDEST+1                 ; a track is sixteen pages
         clc
-        adc     #KERNILEAVE
-        cmp     #16
-        bcc     :+
-        sbc     #16
-:       sta     LSEC
-        inc     LCHUNK
-        lda     LCHUNK
-        cmp     #16
-        bcc     @count
-        lda     #0
-        sta     LCHUNK
-        sta     LSEC
+        adc     #16
+        sta     LDEST+1
         inc     LTRK
-
-@count: lda     LCNT                    ; 16-bit decrement and test
-        bne     :+
-        dec     LCNT+1
-:       dec     LCNT
+        sec
         lda     LCNT
-        ora     LCNT+1
-        bne     @next
+        sbc     LCHUNK
+        sta     LCNT
+        lda     LCNT+1
+        sbc     #0
+        sta     LCNT+1
+        ora     LCNT
+        bne     @track
 
+        ; Hand the kernel what this loader already paid for.  Its copy of
+        ; the driver starts out believing nothing: it would recalibrate the
+        ; head (a second) and wait for the motor to come up to speed
+        ; (another) before reading its first sector.  Both have been done.
+        ; The kernel's three state bytes are in its image, at addresses the
+        ; Makefile read out of its label file into kernsecs.inc.
+        lda     D2CURH
+        sta     KD2CURH
+        lda     #1
+        sta     KD2READY
+        sta     KD2MOTRUN
         jmp     KERNADDR
 
 ; Nothing to report to and nowhere to go: sit on the drive light so the
@@ -152,3 +164,4 @@ Failed:
         jmp     Failed
 
 .include "d2core.inc"
+.assert * - $0800 <= BOOTSECS * 256, error, "the boot loader has outgrown BOOTSECS"

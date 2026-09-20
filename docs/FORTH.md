@@ -199,7 +199,9 @@ Where it does not:
   blocks addressed by number, with its own editor. This system reads DOS 3.3
   text files instead, because the disk already had a filesystem on it and
   the host can edit them.
-- **No floating point**, and no double-cell `2VARIABLE`/`2CONSTANT`.
+- **Floating point is the ROM's**, five-byte and called rather than written;
+  `2VARIABLE`, `2CONSTANT` and the double-cell comparisons are a library on
+  the Programs disk.
 - **No `ENVIRONMENT?`**, no exception words, no `[IF]`.
 
 And two additions the standard has no opinion about, because they are this
