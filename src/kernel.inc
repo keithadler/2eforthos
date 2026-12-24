@@ -27,6 +27,7 @@ SRCBUF  = $2000               ; a track of the boot source, while booting: the
                               ; hi-res page, which nothing wants until HGR
 
 PROMPT  = $33                   ; GETLN's prompt character
+LASTLINE = $0300                ; 200 bytes, command history only
 INBUFSZ = 96                  ; a quoted string, or a typed line
 
 ; --- $1870-$1FFF: buffers above the catalog --------------------------------
@@ -832,6 +833,7 @@ ReadLine:
         lda     PROMPT
         jsr     PutChar
         ldy     #0
+ReadLineWait:
 @key:   lda     KBD
         bpl     @key
         bit     KBDSTRB
@@ -847,6 +849,14 @@ ReadLine:
         beq     @done
         cmp     #$08                    ; backspace, and the left arrow
         beq     @back
+        cmp     #$7F                    ; Delete on physical hardware
+        beq     @back
+        cmp     #$1B                    ; Escape clears the current input
+        beq     @clear
+        cmp     #$0B                    ; up arrow / Ctrl-K
+        beq     @recall
+        cmp     #$12                    ; Ctrl-R
+        beq     @recall
         cmp     #$20
         bcc     @key                    ; any other control: ignore it
         cpy     #200
@@ -857,14 +867,31 @@ ReadLine:
         jmp     @key
 @back:  cpy     #0
         beq     @key
-        dey
+        jsr     @erase
+        jmp     @key
+@clear: cpy     #0
+        beq     @key
+        jsr     @erase
+        jmp     @clear
+@recall:
+        cpy     #0                      ; never discard an unfinished line
+        bne     @key
+        lda     RECALL
+        beq     @key
+@copy:  cpy     LASTLEN
+        beq     @key
+        lda     LASTLINE,y
+        sta     TIB,y
+        iny
+        jsr     PutChar
+        jmp     @copy
+@erase: dey
         lda     #$08
         jsr     PutChar
         lda     #' '
         jsr     PutChar
         lda     #$08
-        jsr     PutChar
-        jmp     @key
+        jmp     PutChar
 @done:  sty     LNLEN
         ROMIN
         jsr     CROUT

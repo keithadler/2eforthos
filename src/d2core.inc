@@ -222,6 +222,10 @@ D2Prepare:
 ; bytes are not a prologue.  A field from the wrong track means the head is
 ; not where it was believed to be, so the disk is believed instead and the
 ; search starts again from a fresh seek.
+; Keep the common miss path short. Testing both bytes of the budget on
+; every nibble cost enough cycles that a page-crossing branch could make
+; us miss the same address field on every revolution. 32000 is exactly
+; 125 * 256, so the high byte only needs attention once per 256 misses.
 D2FindAddr:
         lda     D2Q7L                   ; make sure we are in read mode
         lda     D2Q6L
@@ -258,12 +262,9 @@ D2FindAddr:
         clc
         rts
 @nope:  pla
-@spent: lda     D2BUDGET                ; 16-bit decrement and test
-        bne     :+
+@spent: dec     D2BUDGET                ; 125 groups of 256 bytes
+        bne     @find
         dec     D2BUDGET+1
-:       dec     D2BUDGET
-        lda     D2BUDGET
-        ora     D2BUDGET+1
         bne     @find
         sec                             ; not found
         rts
@@ -630,12 +631,9 @@ D2WriteSector:
         sta     D2CURH
         jmp     D2WriteSector
 @nope:  pla
-@spent: lda     D2BUDGET
-        bne     :+
+@spent: dec     D2BUDGET                ; 125 groups of 256 bytes
+        bne     @find
         dec     D2BUDGET+1
-:       dec     D2BUDGET
-        lda     D2BUDGET
-        ora     D2BUDGET+1
         bne     @find
         lda     #1
         rts
@@ -674,6 +672,7 @@ D2WriteSector:
         bit     $00                     ; 3
         dey                             ; 2
         bne     @sync                   ; 3   = 40
+        .assert >* = >@sync, lderror, "Disk II sync branch crosses a page"
 
         lda     #$D5                    ; data field prologue
         sta     D2Q6H
@@ -707,6 +706,7 @@ D2WriteSector:
         nop                             ; 2
         bit     $00                     ; 3
         bcc     @waux                   ; 3   = 32
+        .assert >* = >@waux, lderror, "Disk II waux branch crosses a page"
 
         ldy     #0                      ; 2
         nop                             ; 2
@@ -726,6 +726,7 @@ D2WriteSector:
         bit     $00                     ; 3
         iny                             ; 2
         bne     @wmain                  ; 3   = 32
+        .assert >* = >@wmain, lderror, "Disk II wmain branch crosses a page"
 
         lda     D2NIBC                  ; the trailing checksum
         sta     D2Q6H

@@ -13,10 +13,23 @@ on a disk.
 ```bash
 make roms     # rebuild the Apple ROM set from AppleWin and apple2js (once)
 make gui      # boot it in a window
-make test     # 586 assertions, headless, about eight minutes
+make test T="-j 4"   # full suite, four headless emulators
 ```
 
 ---
+
+On macOS, after installing the build tools and running `make roms`, double-click
+**Launch 2E FORTH.command** for a 2× window. Interactive disk changes
+go to the copies in `build/`. Save a copy before rebuilding or cleaning.
+
+At the prompt, try `2 3 + .` and press Return. Press **Up** or **Ctrl-R**
+on an empty line to recall it. Edit with **Left** or **Delete**, press
+**Escape** to clear the line, or press Return to run it again. The console
+remembers the last nonempty command, up to 200 characters. Answers to
+program prompts stay out of command history.
+
+Type `MENU` to browse the Programs disk. For a quick graphics demo, type
+`TURTLE`, then `TREE` on the next line. Type `TEXT` to return to the console.
 
 ## What it does
 
@@ -240,9 +253,9 @@ the image, and MAME writes it back — delete a file inside the emulator and
 therefore boots a scratch copy so automated runs stay reproducible; `make gui`
 uses the real image, so changes you make interactively stick.
 
-Boot takes about 17 emulated seconds, down from 37: a third of it loading
-the kernel and the system's source, a third compiling that source, and the
-rest Apple's own ROM and the catalog (see *Boot cost* below).
+Boot takes about 14.5 emulated seconds on the enhanced //e in MAME.
+The interactive launcher runs at 8× until the first keyboard wait, then
+returns to 1 MHz so the first keystroke has normal repeat timing.
 
 ## The rest of the gallery
 
@@ -685,15 +698,17 @@ session.
 
 | range | what |
 |---|---|
+| `$0200-$02FF` | terminal input buffer |
+| `$0300-$03C7` | last nonempty command, in main memory |
 | `$0400-$07FF` | the text screen, in **both** banks — even columns in aux, odd in main |
 | `$0800-$0CFF` | sector buffers: raw sector, VTOC, track/sector list, disk nibbles |
 | `$0D00-$0FFF` | scratch, and `PAD` |
 | `$1000-$186F` | the parsed catalog, 36 bytes per file |
 | `$1870-$1FFF` | every buffer that would otherwise ship as zeros in the image — hash buckets, flood seed stacks, line buffers, disk decode table, float stack (the whole map is in `src/kernel.inc`) |
 | `$2000-$3FFF` | hi-res page 1 — in **both** banks; aux and main interleave byte by byte to make 560 pixels per row. While booting, the first 4K of main holds a track of the system's source |
-| `$4000-$7FB5` | the kernel |
-| `$7FB6-$BFFF` | the user's dictionary, growing upward — 16,458 bytes |
-| `$D000-$FD3F` | the system's own dictionary, in the language card |
+| `$4000-$8340` | the kernel |
+| `$8341-$BFFF` | the user's dictionary, growing upward — 15,551 bytes |
+| `$D000-$FE49` | the system's own dictionary, in the language card |
 | `$FFFA-$FFFF` | the CPU vectors, copied there from ROM |
 
 The kernel and the dictionary share one 32K region, so moving something from
@@ -720,9 +735,9 @@ flood fill would have quietly destroyed every disk read until the next boot
 — while the whole test suite stayed green, because no test happened to fill
 and then read.
 
-**A fresh boot now leaves 16,458 bytes free.** The system's dictionary in
-the language card is the scarcer resource these days: it ends at `$FE42` of
-a `$FFF9` ceiling, so 439 bytes remain for the system to grow into. That
+**A fresh boot now leaves 15,551 bytes free.** The system's dictionary in
+the language card is the scarcer resource these days: it has its first free byte at `$FE4A` of
+a `$FFF9` ceiling, so 431 bytes remain for the system to grow into. That
 figure comes from `tools/lcend.lua`, which finds the last word's `EXIT`;
 sampling `DP` once a frame, which is what it replaced, was wrong by hundreds
 of bytes in either direction depending on what the last frame compiled.
@@ -784,7 +799,16 @@ Three things had to be got right, and none was:
 
 ## Boot cost
 
-About 17 emulated seconds to the prompt, from 37. `tools/timeline.lua`
+The current console reaches its keyboard loop at frame 869, about 14.5
+emulated seconds. The preceding version first reported ready at frame
+990 on the same MAME machine. The Disk II address search now decrements
+the high byte of its budget only once every 256 misses. That saves cycles
+between latch reads and avoids missing the same sector on every revolution.
+If a boot source track is incomplete, the kernel retries the missing
+sectors once. A second failure prints `BOOT SOURCE READ ERROR` and enters
+the monitor before the interpreter can read a partial track.
+
+The earlier work took boot from about 37 seconds to 17. `tools/timeline.lua`
 samples the program counter once a frame and prints every sample with its
 frame number, so the boot reads as phases rather than a histogram; the
 phases before and after, in emulated seconds:
@@ -834,7 +858,9 @@ entirely — a boot sector that pulls the kernel off track 0 with the
 system's own driver — took ~24s off the front, because a DOS boot cost the
 same whether it then ran a 2-sector binary or a 15K one.
 
-`make gui SPEED=8` boots in about two seconds.
+`make gui SPEED=8` boots in about two seconds. The launcher finds
+`ReadLineWait` in the linker labels. `BOOTFRAMES` sets a safety limit
+(default 2,000 frames) for other programs without a console.
 
 ## Testing
 
@@ -845,7 +871,8 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # everything: 127 cases, ~8 minutes
+make test                # all 137 console cases, serially
+make test T="-j 4"       # four emulators, separate scratch disks and configs
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
 ```
@@ -853,7 +880,13 @@ python3 tools/contest.py --list
 The suite runs **headless** (`-video none -sound none`). It reads memory
 rather than the screen, so a window would only steal focus once per test.
 
-Three things about the harness were worth more than they cost:
+Each case runs with private disk copies, emulator settings and snapshots.
+Only explicit `shot-*` captures go to `shots/apple2ee/`, where MAME appends
+a numbered PNG. Run those serially. A successful case requires both a clean
+MAME exit and a final Lua result matching the assertion counts. A timeout
+after the first passing assertion still fails the case.
+
+Things worth knowing about the harness:
 
 - **`natkeyboard:post` types over many frames.** Guessing how long put every
   assertion a line behind; `natkeyboard.is_posting` says when it is done.
@@ -917,7 +950,7 @@ Compiling the system into the card rather than letting the dictionary run
 across the `$C000` hole means no definition can ever straddle it, which is
 the failure that arrangement would invite.
 
-**A fresh boot leaves 16,458 bytes** — with 439 spare in the card.
+**A fresh boot leaves 15,551 bytes** — with 431 spare in the card.
 
 ## Known issues
 
@@ -973,7 +1006,7 @@ the console keeps its even columns in auxiliary memory, so anything reading
 ```bash
 make gui     # a window, at real speed, for using the machine
 make run     # headless: boots, screenshots, exits
-make test    # headless: 586 assertions, about eight minutes
+make test    # headless console suite
 ```
 
 ### In a browser
@@ -1032,7 +1065,7 @@ mame apple2ee -rompath ./roms -sl4 "" -flop1 dist/2eforthos.dsk \
 default card wants a ROM we do not have. `make gui` passes both for you,
 which is the easier way to run it from a clone of this repository.
 
-The image is refreshed by `make dist` rather than by every build, so it
+The image is refreshed by `make disk` or `make dist`, so it
 changes when someone means it to. `build/` stays scratch and stays ignored.
 
 ```bash
@@ -1070,7 +1103,7 @@ make run PROG=hello SRCDIR=examples ORG=0x0800    # hello world
 ```
 
 `make run` boots unthrottled (~15x) and exits after `SECS` emulated seconds,
-dropping a PNG in `shots/`. Emulation is deterministic, so unthrottling
+updating `shots/apple2ee/boot.png` without clearing other screenshots. Emulation is deterministic, so unthrottling
 changes only wall-clock pacing. `make gui` runs at true 1 MHz for interactive
 work.
 

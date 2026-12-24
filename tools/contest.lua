@@ -18,6 +18,7 @@
 --   nonzero ADDR N    assert N bytes from ADDR are not all zero
 --   screen            print the 80-column text screen, to see what it said
 --   pcs N             sample the PC and IP for N frames, print the hot pages
+--   keypress UP|CTRL-R  hold and release physical keyboard contacts
 --   key N N ...       post raw character codes, without waiting for a prompt
 --   drive N           type "N DRIVE" -- the Programs disk is 2
 --   filesabs N        assert the absolute file count (for INIT'd disks)
@@ -187,6 +188,19 @@ local function report(ok, text)
     else failures = failures + 1 print("FAIL " .. text) end
 end
 
+-- Control codes and arrow keys are not reliably posted as text.
+-- Hold the physical matrix contacts for a few frames, then release.
+local held = {}
+local function contact(port, mask)
+    for _, field in pairs(manager.machine.ioport.ports[port].fields) do
+        if field.mask == mask then
+            held[#held+1] = field
+            return
+        end
+    end
+    error("missing keyboard contact " .. port)
+end
+
 local function run(step)
     local op, rest = step:match("^(%S+)%s*(.*)$")
     if op == "type" then
@@ -194,6 +208,13 @@ local function run(step)
         -- posting flag waits that out, and post() waits for the prompt.
         post(rest .. "\n")
         timer = 5
+    elseif op == "keypress" then
+        if rest == "UP" then contact(":X6", 128)
+        elseif rest == "CTRL-R" then
+            contact(":keyb_special", 8)
+            contact(":X1", 16)
+        else error("unknown key " .. rest) end
+        timer = 12
     elseif op == "key" then
         -- A single character posted without waiting for the prompt.  The
         -- prompt gate is right for typing lines at the interpreter, but an
@@ -362,6 +383,8 @@ local function run(step)
         report(sum > 0, string.format("$%04X..+%s holds %d set bytes",
                                       a, n, sum))
         timer = 2
+    elseif op ~= "\\" then
+        report(false, "unknown test command: " .. op)
     end
 end
 
@@ -420,6 +443,10 @@ SUBSCRIPTION = emu.add_machine_frame_notifier(function()
     if fx then fx:set_value(wantx) end
     if fy then fy:set_value(wanty) end
     if btn then btn:set_value(wantbtn) end
+    if #held > 0 then
+        for _, field in ipairs(held) do field:set_value(timer > 6 and 1 or 0) end
+        if timer == 0 then held = {} end
+    end
     if timer > 0 then timer = timer - 1 return end
     if pendtext then
         pendwait = pendwait - 1

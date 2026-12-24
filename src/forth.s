@@ -8,6 +8,7 @@
 ;
 ; Memory map:
 ;
+;   $0300-$03C7   last console line, below the monitor vectors
 ;   $0400-$07FF   the text screen, in both banks -- the 80-column firmware
 ;                 puts even columns in aux and odd ones in main
 ;   $0800-$0CFF   sector buffers: raw sector, VTOC, T/S list, disk nibbles
@@ -123,6 +124,13 @@ ColdStart:
         jmp     Quit
 
         .segment "CODE"
+; Keep cycle-sensitive disk loops ahead of the growing interpreter, so
+; adding a console word cannot move a write branch across a page.
+D2NIBM  = $0B00                 ; page aligned; see d2core.inc
+D2NIBA  = $0C00
+
+.include "d2core.inc"
+
 .include "kernel.inc"
 .include "interp.inc"
 .include "gwords.inc"
@@ -169,6 +177,8 @@ SRCIDX:  .byte  0                       ; which source sector comes next
 DPSWTCH: .byte  0                       ; has the dictionary come back to main?
 LNX:     .byte  0                       ; ReadLine's parked stack pointer
 LNLEN:   .byte  0
+LASTLEN: .byte  0                       ; last nonempty command
+RECALL:  .byte  0                       ; disabled for ASKLN
 
 TIBLEN:  .byte  0                       ; characters in the terminal buffer
 TOIN:    .byte  0                       ; parse offset into it

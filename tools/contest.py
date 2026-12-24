@@ -8,25 +8,28 @@ tells you something changed, the stack tells you what the system believes.
 
     python3 tools/contest.py            run everything
     python3 tools/contest.py arith      run named tests
+    python3 tools/contest.py -j 4       four independent machines
     python3 tools/contest.py --list
 
-The shot-* cases are not assertions: each loads an example, runs it and
+Each shot-* case loads an example, runs it and
 snapshots the screen, for the images in docs/.  They are excluded from a
 full run.  To regenerate one:
 
-    rm -rf shots && python3 tools/contest.py shot-stack
-    cp shots/apple2ee/0000.png docs/images/ex-stack.png
+    python3 tools/contest.py shot-stack
+    # MAME appends the next numbered PNG in shots/apple2ee/
 """
 
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DISK = ROOT / "build" / "run.dsk"
-PDISK = ROOT / "build" / "run2.dsk"
 LBL  = ROOT / "build" / "forth.lbl"
 ZP   = ROOT / "src" / "zp.inc"
 
@@ -47,6 +50,42 @@ TESTS = {
     type $1EAD C@ 0>
     stack -1
 """,
+
+"recall": """
+    keypress CTRL-R
+    key 13
+    depth 0
+    type 42
+    keypress CTRL-R
+    key 13
+    stack 42 42
+    keypress CTRL-R
+    key 8 51 13
+    stack 43 42 42
+    key 57 57 27 55 13
+    stack 7 43 42 42
+    key 53
+    keypress UP
+    key 13
+    stack 5 7 43 42 42
+    key 13
+    keypress UP
+    key 13
+    stack 5 5 7 43 42 42
+    clear
+    type ASKLN
+    keypress UP
+    key 65 13
+    type NIP
+    stack 1
+    clear
+    type 1{gap}22
+    stack 22 1
+    keypress UP
+    wait 100
+    key 57 13
+    stack 22 1 22 1
+""".format(gap=" " * 197),  # recall 200 characters, reject a 201st
 
 "arith": """
     type 2 3 +
@@ -1644,7 +1683,7 @@ TESTS = {
 
 # --- screenshots for the documentation ------------------------------------
 # Not assertions: each loads an example, runs it, and snapshots what it put
-# on the screen.  Run one at a time and copy shots/apple2ee/0000.png.
+# on the screen.  MAME appends numbered PNGs in shots/apple2ee/.
 "shot-stack": """
     drive 2
     wait 600
@@ -1945,7 +1984,7 @@ TESTS = {
 
 # The error message that names the line, proved on a file the editor
 # wrote -- three lines, the third of them wrong.
-"error-line": """
+"error-line": r"""
     wait 300
     type 2 DRIVE
     wait 900
@@ -1977,7 +2016,7 @@ TESTS = {
 
 # The menu bar: draw it, move it with the arrows, choose with Return.
 # Ctrl-J and Ctrl-K are the down and up arrows -- same codes.
-"menus": """
+"menus": r"""
     wait 300
     type 2 DRIVE
     wait 900
@@ -3193,12 +3232,21 @@ TESTS = {
 
 
 def run(name, script, keep_shots=False):
-    shots = ROOT / "shots"
-    if not keep_shots:
-        subprocess.run(["rm", "-rf", str(shots)], check=False)
-    subprocess.run(["cp", str(ROOT / "build" / "forth.dsk"), str(DISK)], check=True)
-    subprocess.run(["cp", str(ROOT / "build" / "programs.dsk"), str(PDISK)], check=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+        work = pathlib.Path(tmp)
+        for disk in ("forth.dsk", "programs.dsk"):
+            shutil.copyfile(ROOT / "build" / disk, work / disk)
+        cfg = ROOT / "cfg" / "apple2ee.cfg"
+        if cfg.exists():
+            (work / "cfg").mkdir()
+            shutil.copyfile(cfg, work / "cfg" / cfg.name)
+        shots = work / "shots"
+        if keep_shots or name.startswith("shot-"):
+            shots = ROOT / "shots"
+        return run_machine(name, script, work, shots)
 
+
+def run_machine(name, script, work, shots):
     syms = {}
     for line in LBL.read_text().splitlines():
         m = re.match(r"al\s+([0-9A-Fa-f]+)\s+\.?(\w+)$", line.strip())
@@ -3226,8 +3274,8 @@ def run(name, script, keep_shots=False):
     cmd = [
         "mame", "apple2ee", "-rompath", str(ROOT / "roms"), "-sl4", "",
         "-aux", "rw3",
-        "-gameio", "joy", "-cfg_directory", str(ROOT / "cfg"),
-        "-flop1", str(DISK), "-flop2", str(PDISK), "-skip_gameinfo",
+        "-gameio", "joy", "-cfg_directory", str(work / "cfg"),
+        "-flop1", str(work / "forth.dsk"), "-flop2", str(work / "programs.dsk"), "-skip_gameinfo",
         # No window and no sound: the tests read memory, not the screen, and
         # a window stealing focus every forty seconds makes the machine
         # unusable while a suite runs.
@@ -3242,46 +3290,54 @@ def run(name, script, keep_shots=False):
         "-snapshot_directory", str(shots),
     ]
     # MAME's Lua print goes to stderr, so both streams have to be read.
-    proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
+    proc = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True)
     out = proc.stdout + proc.stderr
 
-    print(f"\n=== {name} ===")
-    passed = failed = 0
-    for line in out.splitlines():
-        if line.startswith(("PASS", "FAIL", "     ")):
-            print("  " + line)
-            if line.startswith("PASS"):
-                passed += 1
-            elif line.startswith("FAIL"):
-                failed += 1
-    if not passed and not failed and "RESULT " not in out:
-        print("  no results -- the console may not have come up")
-        return 0, 1
+    lines = [line for line in out.splitlines()
+             if line.startswith(("PASS ", "FAIL ", "     ")) and not line.lstrip().startswith("FOUND: CRC(")]
+    passed = sum(line.startswith("PASS ") for line in lines)
+    failed = sum(line.startswith("FAIL ") for line in lines)
+    expected = f"RESULT {passed} passed, {failed} failed"
+    if proc.returncode or expected not in out.splitlines():
+        lines.append(f"Incomplete run (MAME exit {proc.returncode}, expected {expected})")
+        lines.extend(out.splitlines()[-8:])
+        failed += 1
+    print(f"\n=== {name} ===\n  " + "\n  ".join(lines), flush=True)
     return passed, failed
 
 
 def main(argv):
-    if "--list" in argv:
+    parser = argparse.ArgumentParser(description="Run Apple //e console tests in MAME.")
+    parser.add_argument("--list", action="store_true", help="list cases and exit")
+    parser.add_argument("-j", "--jobs", type=int, default=1, help="concurrent emulators")
+    parser.add_argument("cases", nargs="*", help="case names (default: all except shot-*)")
+    args = parser.parse_args(argv[1:])
+    if args.list:
         print("\n".join(TESTS))
         return 0
-    # shot-* cases are for regenerating the documentation images, not for
-    # asserting -- a full run skips them, exactly as the docstring says.
-    names = ([a for a in argv[1:] if not a.startswith("-")]
-             or [n for n in TESTS if not n.startswith("shot-")])
+    names = args.cases or [n for n in TESTS if not n.startswith("shot-")]
+    if args.jobs < 1:
+        parser.error("jobs must be positive")
+    for name in names:
+        if name not in TESTS:
+            parser.error(f"no such test: {name}")
+    if args.jobs > 1 and any(n.startswith("shot-") for n in names):
+        parser.error("run screenshot cases with -j 1 to preserve image order")
+    for path in (LBL, ROOT / "build/forth.dsk", ROOT / "build/programs.dsk"):
+        if not path.exists():
+            parser.error(f"{path.name} missing, run make disk first")
     total_p = total_f = 0
     # Which cases failed, not just how many assertions did.  A full run is
     # thousands of lines and the count at the bottom does not say where to
     # look; this is the line worth reading.
     broken = []
-    for name in names:
-        if name not in TESTS:
-            print(f"no such test: {name}")
-            return 2
-        p, f = run(name, TESTS[name])
-        total_p += p
-        total_f += f
-        if f:
-            broken.append(f"{name}({f})")
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = pool.map(run, names, (TESTS[name] for name in names))
+        for name, (p, f) in zip(names, results):
+            total_p += p
+            total_f += f
+            if f:
+                broken.append(f"{name}({f})")
     print(f"\n{'=' * 40}\n{total_p} passed, {total_f} failed")
     if broken:
         print("failing cases: " + " ".join(broken))

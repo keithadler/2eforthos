@@ -27,6 +27,11 @@ It prints `5`. Three things happened: `2` and `3` pushed themselves onto the
 stack, `+` took two off and put their sum back, and `.` took that off and
 printed it.
 
+Try pressing **Up** or **Ctrl-R** at the next empty prompt. The same
+line appears for editing. Use Left or Delete to erase the last character.
+Escape clears the line. Return runs it. A blank Return keeps the last
+command available, and text entered in response to a program stays private.
+
 This is the whole model. Values go on a stack; words take them off and put
 things back. There is no expression syntax because there are no expressions.
 
@@ -271,23 +276,17 @@ This is the real constraint, and it is worth knowing before you plan
 anything.
 
 ```
-$BF00 HERE - .
+UNUSED .
 ```
 
-About **1100 bytes** on a fresh boot. The kernel and the dictionary share one
-32K region, so there is no wardrobe to move things into — the language
-itself is what fills the machine.
+A fresh boot leaves **15,551 bytes** in the user dictionary. The system
+compiles its own words into the language card, leaving the space from
+the end of the kernel to `$BFFF` for your definitions.
 
-What that means in practice:
-
-- One example loaded at a time. `FORGET` before loading the next.
-- A program of ten or fifteen short definitions is comfortable. Fifty is not.
-- Nothing checks for overflow. If the dictionary runs past `$BFFF` it walks
-  into the I/O page, and writing there throws soft switches. Keep an eye on
-  `HERE`.
-
-If you want more, the language card's 16K is the place it would come from,
-and nothing has been done about it yet.
+Check `UNUSED .` again after loading a program to see what it cost.
+`FORGET name` reclaims that definition and everything compiled after it.
+Save your source first. The I/O page starts at `$C000`, so always check
+available space before reserving a large buffer.
 
 ## 12. When something goes wrong
 

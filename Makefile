@@ -11,6 +11,9 @@
 # Knobs:  PROG=name  ORG=0x0800  SECS=20  VOLUME=254
 # ---------------------------------------------------------------------------
 
+.DEFAULT_GOAL := all
+.DELETE_ON_ERROR:
+
 PROG    ?= forth
 SRCDIR  ?= src
 ORG     ?= 0x4000
@@ -65,15 +68,15 @@ MACHINE ?= apple2ee
 MONITOR ?= 4
 # `make gui` boots at SPEED and then drops to true 1 MHz, because the //e
 # repeats keys in hardware: held at 8x, one keypress arrives several times.
-# BOOTFRAMES is how long to hurry for -- 60 frames is an emulated second.
+# BOOTFRAMES caps the wait for the prompt -- 60 frames is an emulated second.
 SPEED ?= 8
 BOOTFRAMES ?= 2000
 # Window size as a multiple of the emulated screen.  MAME keeps the aspect
 # ratio, so this is the box it fits the picture into.
 SCALE ?= 1
-MAME_COMMON := $(MACHINE) -rompath $(ROMS) -sl4 "" -aux rw3 -gameio joy -skip_gameinfo \
-               -snapshot_directory $(SHOTS) \
-               -cfg_directory $(CURDIR)/cfg -mouse
+MAME_COMMON := $(MACHINE) -rompath "$(ROMS)" -sl4 "" -aux rw3 -gameio joy -skip_gameinfo \
+               -snapshot_directory "$(SHOTS)" \
+               -cfg_directory "$(CURDIR)/cfg" -mouse
 
 # Only the interactive target puts anything on the display, and it opens a
 # plain window -- never full screen, which on macOS takes over a Space.
@@ -104,7 +107,7 @@ all: $(BIN)
 # Apple's ROMs are not in this repository; rebuild them from AppleWin and
 # apple2js, verifying every CRC against what MAME expects.
 roms:
-	python3 tools/fetch-roms.py --dest $(ROMS)
+	python3 tools/fetch-roms.py --dest "$(ROMS)"
 
 build:
 	@mkdir -p build
@@ -114,8 +117,13 @@ build/font.inc: roms/apple2p/341-0036.chr tools/mkfont.py | build
 
 # The system's own source goes on the disk rather than into the image, and
 # the kernel reads it a track at a time -- see tools/mkboot.py.
-build/srcsecs.inc build/bootsrc.bin &: src/system.fth tools/mkboot.py | build
-	@python3 tools/mkboot.py $< build/bootsrc.bin build/srcsecs.inc
+# macOS ships GNU Make 3.81, which runs a grouped &: recipe twice in
+# parallel builds. Generate the pair once and repair a missing companion.
+build/bootsrc.bin: src/system.fth tools/mkboot.py | build
+	@python3 tools/mkboot.py $< $@ build/srcsecs.inc
+
+build/srcsecs.inc: build/bootsrc.bin
+	@test -f $@ || python3 tools/mkboot.py src/system.fth $< $@
 
 roms/apple2p/341-0036.chr:
 	@echo "Apple ROMs are not present.  Run: make roms" >&2; exit 1
@@ -161,12 +169,12 @@ disk: $(DSK) $(PDSK) dist
 # The Programs disk: a plain DOS 3.3 filesystem, no boot loader, no kernel,
 # no reserved tracks beyond what the format itself takes.  It is never
 # booted from, only mounted in drive 2.
-$(PDSK): $(PROGFILES) Makefile
+$(PDSK): $(PROGFILES) Makefile | build
 	@rm -f $@
 	$(A2KIT) mkdsk -v 253 -t do -o dos33 -d $@
-	@for f in $(PROGFILES); do \
+	@set -e; for f in $(PROGFILES); do \
 	   $(A2KIT) put -d $@ -f $$(basename $$f) -t txt < $$f; done
-	@for a in $(foreach a,$(PROGALIAS),'$(a)'); do \
+	@set -e; for a in $(foreach a,$(PROGALIAS),'$(a)'); do \
 	   $(A2KIT) put -d $@ -f "$${a#*:}" -t txt < "examples/$${a%%:*}"; done
 	@$(A2KIT) catalog -d $@
 
@@ -175,7 +183,7 @@ $(DSK): $(BIN) $(BOOT1) build/bootsrc.bin $(DISKFILES) src/system.fth Makefile
 	$(A2KIT) mkdsk -v $(VOLUME) -t do -o dos33 -d $@
 	@python3 tools/mkdisk.py --reserve $@ build/bootsrc.bin
 	@$(A2KIT) put -d $@ -f SYSTEM.FTH -t txt < src/system.fth
-	@for f in $(DISKFILES); do \
+	@set -e; for f in $(DISKFILES); do \
 	   $(A2KIT) put -d $@ -f $$(basename $$f) -t txt < $$f; done
 	@# the autoload hook maps WORD to WORD.FTH, so the inspection kit is
 	@# cataloged under each name a person will actually type
@@ -195,26 +203,20 @@ $(DSK): $(BIN) $(BOOT1) build/bootsrc.bin $(DISKFILES) src/system.fth Makefile
 # changes back to the image.  Automated runs boot a scratch copy so they stay
 # reproducible; `make gui` uses the real image so interactive changes stick.
 run: $(DSK) $(PDSK) monitor
-	@rm -rf $(SHOTS)/$(MACHINE)
 	@cp $(DSK) build/run.dsk
 	@cp $(PDSK) build/run2.dsk
 	$(MAME_HEADLESS) mame $(MAME_COMMON) $(MAME_NOVIDEO) -flop1 build/run.dsk \
 	  -flop2 build/run2.dsk \
-	  -nothrottle -seconds_to_run $(SECS)
-	@echo "screenshot -> $(SHOTS)/$(MACHINE)/0000.png"
+	  -nothrottle -snapname %g/boot -seconds_to_run $(SECS)
+	@echo "screenshot -> $(SHOTS)/$(MACHINE)/boot.png"
 
 gui: $(DSK) $(PDSK) monitor
-	BOOTSPEED=$(SPEED) BOOTFRAMES=$(BOOTFRAMES) \
+	PROMPT_PC=$$(awk '$$3 == ".ReadLineWait" {print $$2}' build/$(PROG).lbl) \
+	  BOOTSPEED=$(SPEED) BOOTFRAMES=$(BOOTFRAMES) \
 	  mame $(MAME_COMMON) $(MAME_WINDOW) -flop1 $(DSK) -flop2 $(PDSK) \
 	  -autoboot_delay 0 -autoboot_script tools/fastboot.lua
 
-# Type Forth at the console and check machine state afterwards.  Each test is
-# a separate boot, so the whole suite takes a few minutes.
-#   make test              everything
-#   make test T="arith"    named tests
-# The shipped image.  build/ is scratch and is rebuilt constantly; this is
-# the copy that is committed, refreshed deliberately rather than by every
-# build, so it changes only when someone means it to.
+# Refresh the committed images from the current build.
 dist: $(DSK) $(PDSK)
 	@mkdir -p dist
 	@cp $(DSK) dist/2eforthos.dsk
@@ -222,6 +224,10 @@ dist: $(DSK) $(PDSK)
 	@echo "dist/2eforthos.dsk: $$(wc -c < dist/2eforthos.dsk) bytes"
 	@echo "dist/programs.dsk: $$(wc -c < dist/programs.dsk) bytes"
 
+# Type Forth at the console and check machine state afterwards.  Each test is
+# a separate boot, so the whole suite takes a few minutes.
+#   make test              everything
+#   make test T="arith"    named tests
 test: $(DSK) $(PDSK) monitor
 	python3 tools/contest.py $(T)
 

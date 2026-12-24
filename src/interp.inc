@@ -231,6 +231,21 @@ NextSrcSector:
         lda     #>SRCBUF
         sta     D2PTR+1
         jsr     D2ReadTrack
+        beq     @have
+        ; D2NEED still marks just the missing sectors. Try those once
+        ; more with the original destination, never compile stale RAM.
+        lda     #>SRCBUF
+        sta     D2PTR+1
+        jsr     D2ReadTrack
+        beq     @have
+        lda     #<@bootError
+        sta     TMP2
+        lda     #>@bootError
+        sta     TMP2+1
+        jsr     PutStr
+        ROMIN
+        jmp     MONITOR
+@bootError: .byte "BOOT SOURCE READ ERROR", $0D, 0
 @have:  lda     SRCIDX
         and     #$0F
         clc
@@ -307,8 +322,21 @@ Refill:
 
 @kbd:   lda     #$BE                    ; '>' prompt, high bit set for COUT
         sta     PROMPT
+        lda     #1
+        sta     RECALL
         jsr     ReadLine
         sta     TIBLEN
+        ldy     #0
+        sty     RECALL                  ; nested ASKLN is private
+        cmp     #0
+        beq     @saved
+        sta     LASTLEN
+@save:  lda     TIB,y
+        sta     LASTLINE,y
+        iny
+        cpy     LASTLEN
+        bne     @save
+@saved:
         lda     #0
         sta     TOIN
         ; Strip the high bit, and fold to upper case: a //e keyboard sends

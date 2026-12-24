@@ -1,14 +1,9 @@
 ; ---------------------------------------------------------------------------
 ; diskii.inc -- the Disk II driver as Forth words
 ;
-; The driver itself is d2core.inc, shared with the boot loader.  This file
-; only places its buffers and wraps it for the dictionary.
+; forth.s places the buffers and includes d2core.inc ahead of the
+; interpreter. This file wraps the driver for the dictionary.
 ; ---------------------------------------------------------------------------
-
-D2NIBM  = $0B00                 ; page aligned; see d2core.inc
-D2NIBA  = $0C00
-
-.include "d2core.inc"
 
 ; ---------------------------------------------------------------------------
 ; Forth words, for checking this against RWTS before anything depends on it.
