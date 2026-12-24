@@ -5,7 +5,7 @@
 \ in the angles.  The ball is a small XOR block, so flying over a score
 \ digit does not eat it.
 \
-\ BREAKOUT plays.  The paddle knob moves the bat; any key launches.
+\ BREAKOUT plays.  Move with the paddle or Z/X. Space stops, P restores the paddle.
 
 : BREAKOUT-- ;
 
@@ -41,11 +41,26 @@ VARIABLE DBX VARIABLE DBY
 \ --- the bat ----------------------------------------------------------------
 64 CONSTANT BATW
 VARIABLE BATX VARIABLE OLDBAT
+VARIABLE KBAT VARIABLE BDIR VARIABLE BQUIT
 
 : BAT-AT ( -- x ) 0 PADDLE 495 255 */ ;  \ 0..255 -> 0..495
 : DRAW-BAT ( x -- ) DUP BATW + 186 HLINE ;
+: BAT-KEY ( key -- )
+  DUP 97 123 WITHIN IF 32 - THEN CASE
+    90 OF -1 KBAT ! -10 BDIR ! ENDOF
+    88 OF -1 KBAT !  10 BDIR ! ENDOF
+    32 OF -1 KBAT !   0 BDIR ! ENDOF
+    80 OF 0 KBAT ! ENDOF
+    27 OF -1 BQUIT ! ENDOF
+  ENDCASE ;
+: BAT-NEXT ( -- x )
+  KBAT @ IF BATX @ BDIR @ + 0 MAX 495 MIN ELSE BAT-AT THEN ;
+: BAT-START ( -- )
+  0 KBAT ! 0 BDIR ! 0 BQUIT !
+  BAT-AT DUP BATX ! DUP OLDBAT ! DRAW-BAT ;
 : BAT ( -- )                            \ move it only when it moved
-  BAT-AT DUP OLDBAT @ <> IF
+  KEY? IF KEYC BAT-KEY THEN
+  BAT-NEXT DUP OLDBAT @ <> IF
     OLDBAT @ DRAW-BAT  DUP DRAW-BAT  DUP OLDBAT !
   THEN BATX ! ;
 
@@ -58,7 +73,7 @@ VARIABLE X VARIABLE Y VARIABLE DX VARIABLE DY
   BATX @ 30 + X !  120 Y !
   RND 1 AND IF 3 ELSE -3 THEN DX !  -2 DY ! ;
 
-\ Which brick is under the ball, or -1.
+\ Which brick is under the ball, or zero.
 : HITS ( -- addr | 0 )
   Y @ BTOP < 0=  Y @ BROWS BH * BTOP + <  AND IF
     X @ BW /  Y @ BTOP - BH /  2DUP BRICK C@ IF
@@ -75,48 +90,52 @@ VARIABLE X VARIABLE Y VARIABLE DX VARIABLE DY
   DY @ NEGATE DY ! ;
 
 : BOUNCE ( -- )
-  X @ 3 <  X @ 553 > OR IF DX @ NEGATE DX ! 20 2 TONE THEN
-  Y @ 12 < IF DY @ NEGATE DY ! 20 2 TONE THEN
-  Y @ 183 < 0=  Y @ 186 < AND
-  X @ BATX @ < 0=  X @ BATX @ BATW + > 0= AND AND IF
-    DY @ ABS NEGATE DY !  50 2 TONE
-    \ the third of the bat you hit picks the angle out
-    X @ BATX @ - BATW 3 / /  1- 3 *  DX @ 0< IF ABS THEN
-    DUP IF DX ! ELSE DROP THEN
+  X @ 3 < DX @ 0< AND IF X @ 0 MAX X ! DX @ ABS DX ! 20 2 TONE THEN
+  X @ 553 > DX @ 0> AND IF X @ 556 MIN X ! DX @ ABS NEGATE DX ! 20 2 TONE THEN
+  Y @ 12 < IF 12 Y ! DY @ ABS DY ! 20 2 TONE THEN
+  DY @ 0> Y @ 183 186 WITHIN AND
+  X @ 3 + BATX @ < 0= X @ BATX @ BATW + > 0= AND AND IF
+    DY @ NEGATE DY !  50 2 TONE
+    \ The outer thirds steer away from centre. Keep the incoming
+    \ direction in the middle, including a hit on the last pixel.
+    X @ BATX @ - DUP 21 < IF -3 DX ! THEN 43 > IF 3 DX ! THEN
   THEN ;
 
 : TTYPE ( addr len -- ) 0 ?DO DUP I + C@ TEMIT LOOP DROP ;
 : TN ( n -- ) DUP ABS 0 <# #S ROT SIGN #> TTYPE 32 TEMIT ;
 : SHOW ( -- )
-  0 0 TAT T." SCORE " SCORE @ TN  T." BALLS " BALLS @ TN ;
+  0 0 TAT T." SCORE " SCORE @ TN  T." BALLS " BALLS @ TN
+  22 0 TAT T." LEFT " NLEFT @ TN T."  " ;
 
 : STEP ( -- )
   BALL
   DX @ X +!  DY @ Y +!
-  BOUNCE  HITS ?DUP IF KILL THEN
+  BOUNCE  HITS ?DUP IF KILL SHOW THEN
   BALL ;
 
 : ONE-BALL ( -- )                       \ until it gets past the bat
-  SERVE BALL
+  SHOW SERVE BALL
   BEGIN
-    VBL BAT STEP SHOW
+    VBL VBL BAT BQUIT @ IF EXIT THEN STEP
     NLEFT @ 0= IF EXIT THEN
   Y @ 189 > UNTIL
   BALL ;
 
 : BREAKOUT ( -- )
-  HGR 3 HCOLOR -1 HXOR
-  0 SCORE !  3 BALLS !  0 OLDBAT !
-  WALL  BAT-AT DUP DRAW-BAT OLDBAT !
+  HGR 0 TINV 3 HCOLOR -1 HXOR
+  0 SCORE !  3 BALLS !
+  WALL BAT-START
+  36 0 TAT T." Z/X MOVE  SPACE STOP  P PADDLE  ESC EXIT"
   BEGIN
     ONE-BALL
+    BQUIT @ IF 0 HXOR TEXT EXIT THEN
     NLEFT @ 0= IF
-      4 10 TAT T." THE WALL IS DOWN.  WOZ WOULD NOD." PAUSE TEXT EXIT
+      4 10 TAT T." THE WALL IS DOWN.  WOZ WOULD NOD." PAUSE 0 HXOR TEXT EXIT
     THEN
     -1 BALLS +!
   BALLS @ 0= UNTIL
-  4 10 TAT T." OUT OF BALLS.  SCORE " SCORE @ TN
-  PAUSE TEXT ;
+  SHOW 4 10 TAT T." OUT OF BALLS.  SCORE " SCORE @ TN
+  PAUSE 0 HXOR TEXT ;
 
-: BHELP ." BREAKOUT PLAYS.  THE PADDLE KNOB IS THE BAT." CR ;
+: BHELP ." BREAKOUT PLAYS.  PADDLE OR Z/X. SPACE STOPS. ESC EXITS." CR ;
 BHELP

@@ -50,7 +50,7 @@ VARIABLE PAD#                           \ which post the pad starts at
 VARIABLE SX VARIABLE SY                 \ position, 64ths of a pixel
 VARIABLE VX VARIABLE VY                 \ velocity, 64ths per step
 VARIABLE FUEL VARIABLE THR VARIABLE SIDE
-VARIABLE FLAME
+VARIABLE FLAME VARIABLE LQUIT VARIABLE LFRAME
 
 : PX ( -- x ) SX @ 64 U/MOD NIP ;
 : PY ( -- y ) SY @ 64 U/MOD NIP ;
@@ -65,13 +65,20 @@ VARIABLE FLAME
 2 CONSTANT GRAV                         \ 64ths of a pixel per step per step
 6 CONSTANT BURN
 
+\ The right edge is beyond signed 16-bit range. A leftward underflow
+\ wraps near $FFFF, well above any reachable position on the right.
+: LIMITS ( -- )
+  SX @ 384 U<  $C000 SX @ U< OR IF 384 SX ! 0 VX ! THEN
+  553 64 * SX @ U< IF 553 64 * SX ! 0 VX ! THEN
+  SY @ 14 64 * < IF 14 64 * SY ! VY @ 0 MAX VY ! THEN ;
+
 : PHYS ( -- )
   GRAV VY +!
-  THR @ FUEL @ 0> AND IF
+  THR @ 0<> FUEL @ 1 > AND DUP FLAME ! IF
     BURN NEGATE VY +!  -2 FUEL +!  THEN
-  SIDE @ FUEL @ 0> AND IF
+  SIDE @ 0<> FUEL @ 0> AND IF
     SIDE @ 2* VX +!  -1 FUEL +!  THEN
-  VX @ SX +!  VY @ SY +! ;
+  VX @ SX +!  VY @ SY +! LIMITS ;
 
 \ The terrain under the ship, by interpolating the two nearest posts.
 : GROUND ( -- y )
@@ -79,9 +86,9 @@ VARIABLE FLAME
   OVER -  PX 16 MOD  16 */  +  SWAP DROP ;
 
 : ONPAD? ( -- f )
-  PX 16 / PAD# @ < 0=  PX 16 / PAD# @ 2 + <  AND ;
+  PX PAD# @ 16 * - 6 27 WITHIN ;       \ both feet on the pad
 : SOFT? ( -- f )
-  VY @ 75 <  VX @ ABS 50 <  AND ;
+  VY @ ABS 75 <  VX @ ABS 50 <  AND ;
 : DOWN? ( -- f ) PY 6 + GROUND < 0= ;
 
 \ --- the loop ---------------------------------------------------------------
@@ -91,13 +98,17 @@ VARIABLE FLAME
 : TTYPE ( addr len -- ) 0 ?DO DUP I + C@ TEMIT LOOP DROP ;
 : TN ( n -- ) DUP ABS 0 <# #S ROT SIGN #> TTYPE 32 TEMIT ;
 : HUD ( -- )
-  0 0 TAT T." FUEL "  FUEL @ 0 MAX TN  T." ALT "
-  GROUND PY - 0 MAX TN  T." VY " VY @ TN  T."   " ;
+  0 0 TAT T." FUEL " FUEL @ TN T." ALT "
+  GROUND PY - 6 - 0 MAX TN T." VX " VX @ TN T." VY " VY @ TN T."    "
+  41 0 TAT T." PAD DX " PAD# @ 1+ 16 * PX - TN T."  "
+  57 0 TAT SOFT? IF T." SPEED OK  " ELSE T." TOO FAST  " THEN
+  68 0 TAT ONPAD? IF T." OVER PAD" ELSE T."         " THEN ;
 
 : KEYS ( -- )
   0 THR ! 0 SIDE !
   BTN IF 1 THR ! THEN
-  KEY? IF KEYC CASE
+  KEY? IF KEYC DUP 97 123 WITHIN IF 32 - THEN CASE
+    27 OF -1 LQUIT ! ENDOF
     65 OF 1 THR ! ENDOF                 \ A burns
     90 OF -1 SIDE ! ENDOF               \ Z pushes left
     88 OF 1 SIDE ! ENDOF                \ X pushes right
@@ -113,22 +124,26 @@ VARIABLE FLAME
   100 30 TONE 80 30 TONE 60 60 TONE ;
 
 : START ( -- )
-  HGR MAKE-MOON DRAW-MOON
+  HGR 0 HXOR 0 TINV 3 HCOLOR MAKE-MOON DRAW-MOON
+  \ Fixed stars keep the seeded terrain independent of decoration.
+  75 0 DO I 191 * 553 MOD 3 + I I * 107 MOD 23 + HPLOT LOOP
+  PAD# @ 16 * DUP 155 162 HVLINE 32 + 155 162 HVLINE
+  23 23 TAT T." A BURN    Z / X STEER    ESC EXIT"
+  0 LQUIT ! 0 LFRAME !
   40 64 * SX !  20 64 * SY !
   45 VX !  0 VY !  800 FUEL !  0 THR ! 0 SIDE ! 0 FLAME !
   -1 HXOR ;
 
 : LANDER ( -- )
-  START
+  START SHIP HUD
   BEGIN
-    SHIP VBL VBL SHIP                   \ on, a frame, off again
-    KEYS PHYS
-    THR @ FUEL @ 0> AND FLAME !
-    HUD
+    VBL VBL KEYS
+    LQUIT @ IF 0 HXOR TEXT EXIT THEN
+    SHIP PHYS SHIP
+    LFRAME @ 1 XOR DUP LFRAME ! IF HUD THEN
   DOWN? UNTIL
-  SHIP                                  \ leave it on the surface
-  ONPAD? SOFT? AND IF SETTLE ELSE SPLAT THEN
+  HUD ONPAD? SOFT? AND IF SETTLE ELSE SPLAT THEN
   PAUSE TEXT ;
 
-: LHELP ." LANDER PLAYS.  A OR BUTTON BURNS, Z AND X STEER." CR ;
+: LHELP ." LANDER PLAYS.  A OR BUTTON BURNS, Z AND X STEER. ESC EXITS." CR ;
 LHELP

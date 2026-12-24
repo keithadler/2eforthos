@@ -9,6 +9,7 @@
 --
 --   type <text>       type a line and press return
 --   wait N            idle for N frames
+--   await VAR N       wait up to 3600 frames for a live game variable
 --   shot              take a snapshot
 --   stack v1 v2 ..    assert the data stack, top of stack first
 --   depth N           assert how many cells are on it
@@ -191,6 +192,7 @@ end
 -- Control codes and arrow keys are not reliably posted as text.
 -- Hold the physical matrix contacts for a few frames, then release.
 local held = {}
+local watching
 local function contact(port, mask)
     for _, field in pairs(manager.machine.ioport.ports[port].fields) do
         if field.mask == mask then
@@ -299,6 +301,13 @@ local function run(step)
                              tostring(got), tostring(want),
                              tostring(basefiles), tonumber(rest)))
         timer = 2
+    elseif op == "await" then
+        -- Unlike check, this runs while the game owns the keyboard. Look
+        -- up the cell once so polling it costs just two reads per frame.
+        local name, target = rest:match("^(%S+)%s+(%-?%d+)$")
+        local addr = name and varaddr(name)
+        if not addr then report(false, "cannot watch " .. rest)
+        else watching = { addr=addr, target=tonumber(target), name=name, deadline=frames+3600 } end
     elseif op == "wait" then
         timer = tonumber(rest)
     elseif op == "drive" then
@@ -446,6 +455,13 @@ SUBSCRIPTION = emu.add_machine_frame_notifier(function()
     if #held > 0 then
         for _, field in ipairs(held) do field:set_value(timer > 6 and 1 or 0) end
         if timer == 0 then held = {} end
+    end
+    if watching then
+        local value = signed(w(watching.addr))
+        if value ~= watching.target and frames < watching.deadline then return end
+        report(value == watching.target, string.format("%s = %d (waiting for %d)",
+               watching.name, value, watching.target))
+        watching = nil
     end
     if timer > 0 then timer = timer - 1 return end
     if pendtext then

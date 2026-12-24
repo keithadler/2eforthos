@@ -122,7 +122,11 @@ Lunar lander on the hi-res screen: a jagged moon with one flat pad, a
 ship drawn in XOR so it flies over the terrain without eating it, and
 fixed-point physics in 64ths of a pixel so gravity can be gentler than
 one pixel per frame. `A` or the game button burns, `Z` and `X` steer.
-Put it down on the pad with the vertical speed low, or add a crater.
+PAD DX is the signed distance to the center of the landing pad in pixels.
+Positive means steer right. ALT measures clearance below the feet. Keep
+both feet on the pad with absolute VX below 50 and absolute VY below 75,
+in 64ths of a pixel per step. Escape leaves a flight. To try the terrain
+shown above, load the file, type `9 RND-SEED!`, then run `LANDER`.
 
 Every piece has a name — `PHYS` is one step of physics, `GROUND` the
 terrain under the ship, `DOWN?` the touchdown test — which is how the
@@ -134,9 +138,10 @@ test suite plays it without hands.
 
 `examples/BREAKOUT.FTH` — the game Woz built the hardware for, so it
 had to be here. Fourteen columns and six rows of bricks, the paddle
-knob for the bat, angles picked by which third of the bat the ball
-hits. The ball is a small XOR block: flying over the score does not
-eat the digits.
+knob for the bat, and a keyboard option. Tap Z to travel left or X to
+travel right. Space stops the bat. P switches back to the paddle and
+Escape returns to Forth. The ball starts above the bat. The outer thirds
+send the ball left and right, and the middle keeps its incoming direction.
 
 ## HAT
 

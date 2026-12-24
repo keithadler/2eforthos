@@ -93,10 +93,11 @@ built in: a press becomes an `EV-DOWN` at the right coordinates and
 
 ![events and hit testing](docs/images/ex-pointer.png)
 
-**Games, because the machine was for them.** Lunar lander with fixed-point
-physics, the Breakout Woz built the hardware for, and the sombrero every
-Apple II drew sooner or later — all in Forth, all on the Programs disk in
-drive 2, all played from the prompt.
+**Two games you can play from the keyboard.** At a fresh prompt, type
+`LANDER` once to load it and again to fly. Use A for thrust and Z/X to
+steer. Bring both feet over the pad and watch for SPEED OK. In `BREAKOUT`,
+use Z/X to start moving, Space to stop, and P to return to the paddle.
+Escape takes you back to Forth in either game.
 
 ![lunar lander](docs/images/game-lander.png)
 
@@ -107,9 +108,9 @@ drive 2, all played from the prompt.
 **A spreadsheet, because VisiCalc is what made people buy an Apple II.**
 Six columns by twelve rows, the cursor moved with the arrows and shown in
 inverse, a number typed straight in, and a total under every column,
-beside every row, and in the corner. Whole numbers, not floats: a column
-of money adds up exactly in integers and does not in five-byte floating
-point.
+beside every row, and in the corner. Cells take signed integers from
+−32,768 through 32,767. The grid uses double cells for totals, so two
+20,000 entries display 40,000. An invalid entry leaves the old value intact.
 
 ![the spreadsheet](docs/images/app-calc.png)
 
@@ -135,8 +136,9 @@ file in and lists it numbered; retype the line that was wrong, `EWRITE`,
 
 **Applications, not just demos.** ForthPaint — paddles aim, button inks,
 five tools, XOR undo, save and resume. ForthWrite composes prose with word
-wrap. And a ledger that keeps exact cents in double cells, because floating
-point is for curves, not money. Each fetches itself when named.
+wrap. Ledger keeps exact cents in double cells. Type `LEDGER` to load it,
+then `LEDGER` again to start a book. Try `1250 00 IN SALARY`, `3 15 OUT COFFEE`
+and `ENTRIES` on separate lines. Use nonnegative whole dollars and 0–99 cents.
 
 ![ForthPaint](docs/images/app-paint.png)
 
@@ -882,7 +884,9 @@ rather than the screen, so a window would only steal focus once per test.
 
 Each case runs with private disk copies, emulator settings and snapshots.
 Only explicit `shot-*` captures go to `shots/apple2ee/`, where MAME appends
-a numbered PNG. Run those serially. A successful case requires both a clean
+a numbered PNG. Run those serially. To replay the two games, use
+`make test T="shot-lander shot-breakout"`. The tests wait for in-game
+variables with `await`, then send game-port or keyboard input. A successful case requires both a clean
 MAME exit and a final Lua result matching the assertion counts. A timeout
 after the first passing assertion still fails the case.
 

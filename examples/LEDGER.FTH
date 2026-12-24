@@ -30,8 +30,9 @@ VARIABLE BLO VARIABLE BHI               \ the running balance, a double
   ." A FRESH BOOK.  1250 00 IN SALARY PUTS IN $1250.00" CR ;
 
 \ print cents as dollars, signed, with the point where banks keep it
-: $. ( d -- )
-  TUCK DABS <# # # 46 HOLD #S ROT SIGN #> TYPE ;
+: MONEY$ ( d -- addr len ) TUCK DABS <# # # 46 HOLD #S ROT SIGN #> ;
+: $. ( d -- ) MONEY$ TYPE ;
+: $.R ( d -- ) MONEY$ 11 OVER - 0 MAX SPACES TYPE ;
 
 : BAL. ( -- ) BLO @ BHI @ $. SPACE ." ON HAND" CR ;
 
@@ -41,7 +42,10 @@ VARIABLE BLO VARIABLE BHI               \ the running balance, a double
 \ the sign is which word you used
 VARIABLE LSGN
 : (ENTRY) ( dollars cents -- )
-  LN @ LMAX < 0= IF 2DROP ." THE BOOK IS FULL" CR EXIT THEN
+  LN @ LMAX < 0= IF 2DROP PARSE-NAME 2DROP ." THE BOOK IS FULL" CR EXIT THEN
+  OVER 0< OVER 100 U< 0= OR IF
+    2DROP PARSE-NAME 2DROP ." USE 0-32767 DOLLARS AND 0-99 CENTS" CR EXIT
+  THEN
   SWAP 100 UM* ROT S>D D+
   LSGN @ 0< IF DNEGATE THEN
   2DUP BLO @ BHI @ D+ BHI ! BLO !
@@ -55,13 +59,14 @@ VARIABLE LSGN
 
 : ENTRIES ( -- )
   0 BLO ! 0 BHI !
+  ."  #      AMOUNT  MEMO                    BALANCE" CR
   LN @ 0 ?DO
     I LENT 2@ 2DUP BLO @ BHI @ D+ BHI ! BLO !
     I 2 .R SPACE
-    $. SPACE
+    $.R 2 SPACES
     I LENT 4 + C@ I LENT 5 + SWAP TYPE
-    14 I LENT 4 + C@ - 1 MAX SPACES
-    BLO @ BHI @ $. CR
+    20 I LENT 4 + C@ - SPACES
+    BLO @ BHI @ $.R CR
   LOOP
   ." -- " BAL. ;
 
@@ -82,5 +87,5 @@ VARIABLE LFP
   HERE LFP @ HERE - ;
 : LSAVE ( -- ) LFLAT SAVE ;
 
-: LHELP2 ." LEDGER STARTS A BOOK.  1250 IN SALARY.  315 OUT COFFEE." CR ;
+: LHELP2 ." LEDGER STARTS A BOOK.  1250 00 IN SALARY.  3 15 OUT COFFEE." CR ;
 LHELP2

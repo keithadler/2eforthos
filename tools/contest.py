@@ -1161,6 +1161,28 @@ TESTS = {
     clear
     type 520 64 * SX ! PX
     stack 520
+    clear
+    type 6 64 * SX ! -512 VX ! 14 64 * SY ! -256 VY ! PHYS PX PY VX @ VY @
+    stack 0 0 14 6
+    clear
+    type 553 64 * SX ! 100 VX ! PHYS PX VX @
+    stack 0 553
+    clear
+    type 1 THR ! 1 FUEL ! 0 VY ! PHYS VY @ FUEL @ FLAME @
+    stack 0 1 2
+    clear
+    type 2 FUEL ! PHYS VY @ FUEL @ FLAME @
+    stack -1 0 -2
+    clear
+    type 10 PAD# ! 165 64 * SX ! ONPAD? 166 64 * SX ! ONPAD? 187 64 * SX ! ONPAD?
+    stack 0 -1 0
+    clear
+    type LANDER
+    wait 240
+    key 27
+    wait 120
+    type LQUIT @
+    stack -1
 """,
 
 # Breakout: build the wall, knock a brick out of it, bounce off a side
@@ -1196,6 +1218,32 @@ TESTS = {
     type BAT-AT 240 > BAT-AT 260 < AND
     stack -1
     type TEXT
+    clear
+    type HGR 3 HCOLOR -1 HXOR BAT-START SERVE X @ BATX @ - BATX @ OLDBAT @ =
+    stack -1 30
+    clear
+    type 100 BATX ! 164 X ! 184 Y ! 3 DX ! 2 DY ! BOUNCE DX @ DY @
+    stack -2 3
+    clear
+    type 100 X ! 2 DY ! BOUNCE DX @ DY @
+    stack -2 -3
+    clear
+    type 90 BAT-KEY 1 BATX ! BAT-NEXT 120 BAT-KEY 490 BATX ! BAT-NEXT
+    stack 495 0
+    clear
+    type 32 BAT-KEY BAT-NEXT 80 BAT-KEY KBAT @ 0 HXOR TEXT
+    stack 0 490
+    clear
+    type BREAKOUT
+    wait 240
+    key 90
+    wait 45
+    key 32
+    wait 45
+    key 27
+    wait 180
+    type BQUIT @ KBAT @ BDIR @ BATX @ 240 <
+    stack -1 0 -1 -1
 """,
 
 # The hat: the altitude function at its calm centre and on a slope, and
@@ -1452,6 +1500,12 @@ TESTS = {
     type 0 LENT 2@ D. 1 LENT 2@ D.
     wait 600
     depth 0
+    clear
+    type 1 100 IN BAD
+    type 1 -1 OUT BAD
+    type -1 99 IN BAD
+    type LN @ BLO @ BHI @
+    stack 1 -5137 3
 """,
 
 # HELP with a name reads the entry out of HELPTEXT on the system disk;
@@ -2102,6 +2156,22 @@ TESTS = {
     clear
     type S" 4X" E>N
     stack 0 0
+    clear
+    type S" 32767" E>N S" -32768" E>N
+    stack -1 -32768 -1 32767
+    clear
+    type S" 32768" E>N S" -32769" E>N S" 9999999999" E>N
+    stack 0 0 0 0 0 0
+    clear
+    type 20000 0 0 CSET 20000 0 1 CSET 0 CSUMC-D
+    stack 0 -25536
+    clear
+    type -30000 1 2 CSET -30000 2 2 CSET 2 CSUMR-D CTOTAL-D
+    stack -1 -20000 -1 5536
+    clear
+    type : CFULL 72 0 DO -32768 CDATA I CELLS + ! LOOP ;
+    type CFULL CTOTAL-D
+    stack -36 0
 """,
 
 # The card file: record addressing, padded fields, and the delete that
@@ -2166,35 +2236,42 @@ TESTS = {
 """,
 
 # Portraits of the games, for docs/images and the README.
+# Seed 9 puts the pad within reach of the initial drift. Use the game
+# port to brake on the way down, without writing to the ship's state.
 "shot-lander": """
-    wait 300
     drive 2
     wait 600
-    type 1 RND-SEED!
+    type 9 RND-SEED!
     load LANDER.FTH
     wait 3000
     clear
-    type START 1 FLAME ! SHIP HUD
-    wait 600
+    type LANDER
+    await VY 154
+    press
+    wait 360
     shot
-    type TEXT
+    release
+    key 13
+    wait 120
+    type ONPAD? SOFT? AND DOWN? AND
+    stack -1
 """,
 
 "shot-breakout": """
-    wait 300
     drive 2
     wait 600
     type 1 RND-SEED!
     load BREAKOUT.FTH
     wait 3000
     clear
-    type HGR 3 HCOLOR -1 HXOR 0 SCORE ! 3 BALLS ! WALL
-    wait 2400
-    type BAT-AT DUP DRAW-BAT OLDBAT ! BATX !
-    type 260 X ! 150 Y ! BALL 40 SCORE ! SHOW
-    wait 600
+    type BREAKOUT
+    await SCORE 20
+    wait 40
     shot
-    type TEXT
+    key 27
+    wait 120
+    type SCORE @ 19 >
+    stack -1
 """,
 
 # The full hat, which is the point.  Two emulated minutes of ROM
@@ -2316,7 +2393,7 @@ TESTS = {
     type CALC
     wait 6000
     clear
-    type : CFILL 1200 0 0 CSET 980 0 1 CSET 1450 0 2 CSET 640 1 0 CSET 720 1 1 CSET 515 1 2 CSET 300 2 0 CSET 260 2 1 CSET 410 2 2 CSET ;
+    type : CFILL 1200 0 0 CSET 980 0 1 CSET 1450 0 2 CSET 640 1 0 CSET 720 1 1 CSET 515 1 2 CSET 300 2 0 CSET 260 2 1 CSET 410 2 2 CSET 20000 3 0 CSET 20000 3 1 CSET ;
     type CFILL
     wait 900
     type : CSHOW 2 CX ! 1 CY ! CDRAW BEGIN KEY? UNTIL ;

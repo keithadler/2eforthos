@@ -45,11 +45,12 @@ VARIABLE KA VARIABLE KL VARIABLE KC VARIABLE KR
 
 \ Right-aligned, the way a column of numbers wants to be.
 VARIABLE KP
-: KNUM ( n col row -- )
+: KDNUM ( d col row -- )
   KR ! KC !
-  DUP ABS 0 <# #S ROT SIGN #>           ( addr len )
+  TUCK DABS <# #S ROT SIGN #>           ( addr len )
   DUP CW 1- SWAP - 0 MAX KC @ + KP !    \ where it starts, to end flush
   KP @ KR @ KTYPE ;
+: KNUM ( n col row -- ) 2>R S>D 2R> KDNUM ;
 
 \ --- where things sit ------------------------------------------------------
 : COLX ( c -- x ) CW * 4 + ;
@@ -65,30 +66,35 @@ VARIABLE DC VARIABLE DR
 
 : CHEAD ( -- )
   0 CINV
+  S" TOTAL" NCOL COLX 4 + 1 KTYPE
   NCOL 0 DO
-    65 I +  I COLX CW 1- +  1  CPUT
+    65 I +  I COLX CW 2 - +  1  CPUT
   LOOP
   NROW 0 DO
     I 1+ 0 <# #S #>  1  I ROWY  KTYPE
   LOOP ;
 
-: CSUMC ( c -- n ) 0 NROW 0 DO OVER I CGET + LOOP NIP ;
-: CSUMR ( r -- n ) 0 NCOL 0 DO I 2 PICK CGET + LOOP NIP ;
+\ One cell per entry, two per displayed sum. Even 72 minimum values fit.
+: CSUMC-D ( c -- d ) 0 0 NROW 0 DO 2 PICK I CGET S>D D+ LOOP ROT DROP ;
+: CSUMR-D ( r -- d ) 0 0 NCOL 0 DO I 3 PICK CGET S>D D+ LOOP ROT DROP ;
+: CTOTAL-D ( -- d ) 0 0 NCOL 0 DO I CSUMC-D D+ LOOP ;
+\ Retain the original single-cell interface for existing programs.
+: CSUMC ( c -- n ) CSUMC-D DROP ;
+: CSUMR ( r -- n ) CSUMR-D DROP ;
 
 : CTOTS ( -- )
   0 CINV
   S" TOT" 0 NROW ROWY KTYPE
   NCOL 0 DO
     CW I COLX NROW ROWY KBLANK
-    I CSUMC  I COLX  NROW ROWY  KNUM
+    I CSUMC-D  I COLX  NROW ROWY  KDNUM
   LOOP
   NROW 0 DO
     CW NCOL COLX I ROWY KBLANK
-    I CSUMR  NCOL COLX  I ROWY  KNUM
+    I CSUMR-D  NCOL COLX  I ROWY  KDNUM
   LOOP
   CW NCOL COLX NROW ROWY KBLANK
-  0 CSUMC 1 CSUMC + 2 CSUMC + 3 CSUMC + 4 CSUMC + 5 CSUMC +
-  NCOL COLX NROW ROWY KNUM ;
+  CTOTAL-D NCOL COLX NROW ROWY KDNUM ;
 
 : CDRAW ( -- )
   PAGE
@@ -112,7 +118,12 @@ VARIABLE ELEN VARIABLE EA VARIABLE EL VARIABLE EN VARIABLE ES
   EL @ 0 ?DO
     EA @ I + C@ 127 AND
     DUP 48 < OVER 57 > OR IF DROP 0 0 UNLOOP EXIT THEN
-    48 - EN @ 10 * + EN !
+    48 -
+    \ Check before multiplying, including the extra unit for -32768.
+    EN @ 3276 U< 0= IF
+      EN @ 3276 <> OVER 7 ES @ + > OR IF DROP 0 0 UNLOOP EXIT THEN
+    THEN
+    EN @ 10 * + EN !
   LOOP
   EN @ ES @ IF NEGATE THEN -1 ;
 
@@ -136,7 +147,9 @@ VARIABLE ELEN VARIABLE EA VARIABLE EL VARIABLE EN VARIABLE ES
   0 UNTIL ;
 
 : CENTRY ( -- )
-  EGET IF E>N IF CX @ CY @ CSET ELSE DROP THEN ELSE 2DROP THEN
+  EGET IF E>N IF CX @ CY @ CSET ELSE
+    DROP 60 0 22 KBLANK S" ENTER AN INTEGER FROM -32768 TO 32767" 0 22 KTYPE EXIT
+  THEN ELSE 2DROP THEN
   60 0 22 KBLANK
   CX @ CY @ CDRAW1 CTOTS ;
 
