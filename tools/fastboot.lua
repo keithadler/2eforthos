@@ -17,6 +17,8 @@ local UNTIL  = tonumber(os.getenv("BOOTFRAMES") or "2000")
 local prompt = tonumber(os.getenv("PROMPT_PC") or "", 16)
 local frames = 0
 local finished = false
+local desktop = os.getenv("STUDIO_BOOT") == "1"
+local desktop_start
 manager.machine.video.throttle_rate = FAST
 
 SUBSCRIPTION = emu.add_machine_frame_notifier(function()
@@ -25,6 +27,17 @@ SUBSCRIPTION = emu.add_machine_frame_notifier(function()
     local pc = manager.machine.devices[":maincpu"].state["PC"].value
     local ready = prompt and (pc == prompt or pc == prompt + 3)
     if ready or frames >= UNTIL then
+        if desktop and not desktop_start then
+            desktop_start = frames
+            manager.machine.natkeyboard:post("2 DRIVE DESK\n")
+            return
+        end
+        -- RDText stays high until DESK enters graphics. Keep the floppy
+        -- fast through that load but always return control on a bad disk.
+        if desktop_start and frames - desktop_start < 4800 then
+            local space = manager.machine.devices[":maincpu"].spaces["program"]
+            if space:read_u8(0xc01a) >= 128 then return end
+        end
         finished = true
         manager.machine.video.throttle_rate = 1.0
         print(string.format("[fastboot] %gx for %d frames, now real speed (%s)",

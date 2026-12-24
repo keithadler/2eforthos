@@ -41,6 +41,7 @@ PROGFILES := $(wildcard examples/*.FTH)
 # likeliest to reach for first.
 PROGALIAS := VALUE.FTH:DEFER.FTH DOUBLE.FTH:DMAX.FTH COMPARE.FTH:SEARCH.FTH
 PDSK      := build/programs.dsk
+STUDIO    := build/studio.dsk
 # Generated into build/: the font is carved out of the Apple character ROM,
 # and the boot source is src/system.fth converted to a byte table.
 GENERATED := build/font.inc build/srcsecs.inc
@@ -216,11 +217,29 @@ gui: $(DSK) $(PDSK) monitor
 	  mame $(MAME_COMMON) $(MAME_WINDOW) -flop1 $(DSK) -flop2 $(PDSK) \
 	  -autoboot_delay 0 -autoboot_script tools/fastboot.lua
 
-# Refresh the committed images from the current build.
-dist: $(DSK) $(PDSK)
+# The separate art disk leaves space for full-screen pictures.
+$(STUDIO): examples/PAINT.FTH examples/WRITE.FTH studio/DESK.FTH Makefile | build
+	@rm -f $@
+	$(A2KIT) mkdsk -v 252 -t do -o dos33 -d $@
+	@set -e; for f in examples/PAINT.FTH examples/WRITE.FTH studio/DESK.FTH; do \
+	   $(A2KIT) put -d $@ -f $$(basename $$f) -t txt < $$f; done
+
+# Personal work lives outside build/ so clean and disk rebuilds leave it alone.
+.PHONY: studio
+studio: monitor | build
+	@mkdir -p artwork
+	@test -e artwork/studio.dsk || cp -n dist/studio.dsk artwork/studio.dsk
+	@cp dist/2eforthos.dsk build/studio-boot.dsk
+	STUDIO_BOOT=1 BOOTSPEED=$(SPEED) BOOTFRAMES=$(BOOTFRAMES) \
+	  mame $(MAME_COMMON) $(MAME_WINDOW) -flop1 build/studio-boot.dsk -flop2 artwork/studio.dsk \
+	  -autoboot_delay 0 -autoboot_script tools/fastboot.lua
+
+# Refresh all three committed images.
+dist: $(DSK) $(PDSK) $(STUDIO)
 	@mkdir -p dist
 	@cp $(DSK) dist/2eforthos.dsk
 	@cp $(PDSK) dist/programs.dsk
+	@cp $(STUDIO) dist/studio.dsk
 	@echo "dist/2eforthos.dsk: $$(wc -c < dist/2eforthos.dsk) bytes"
 	@echo "dist/programs.dsk: $$(wc -c < dist/programs.dsk) bytes"
 
@@ -228,7 +247,7 @@ dist: $(DSK) $(PDSK)
 # a separate boot, so the whole suite takes a few minutes.
 #   make test              everything
 #   make test T="arith"    named tests
-test: $(DSK) $(PDSK) monitor
+test: $(DSK) $(PDSK) $(STUDIO) monitor
 	python3 tools/contest.py $(T)
 
 # The standalone path that predates the kernel: assemble one file and run

@@ -325,29 +325,18 @@ GfxFourPoints:
 
 ; Fill from (cx-ax) to (cx+ax) on the two rows cy±ay.
 GfxTwoSpans:
-        jsr     GfxSetX2
+        jsr     GfxSetX1
         lda     HX
         sta     HX2
         lda     HX+1
         sta     HX2+1
-        jsr     GfxSetX1
-        lda     HX
-        ldy     HX+1
-        sta     GTMP
-        sty     GTMP+1
-        lda     HX2                     ; span runs low..high
-        sta     HX
-        lda     HX2+1
-        sta     HX+1
-        lda     GTMP
-        sta     HX2
-        lda     GTMP+1
-        sta     HX2+1
+        jsr     GfxSetX2
         lda     GCY
         clc
         adc     GAY
         sta     HY
         jsr     GfxSpanIf
+        jsr     GfxSetX2                ; HgrHLine consumes HX on the first row
         lda     GCY
         sec
         sbc     GAY

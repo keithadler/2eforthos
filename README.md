@@ -142,13 +142,35 @@ file in and lists it numbered; retype the line that was wrong, `EWRITE`,
 
 ![the line editor](docs/images/tool-edit.png)
 
-**Applications, not just demos.** ForthPaint — paddles aim, button inks,
-five tools, XOR undo, save and resume. ForthWrite composes prose with word
-wrap. Ledger keeps exact cents in double cells. Type `LEDGER` to load it,
-then `LEDGER` again to start a book. Try `1250 00 IN SALARY`, `3 15 OUT COFFEE`
-and `ENTRIES` on separate lines. Use nonnegative whole dollars and 0–99 cents.
+### Studio
+
+Double-click [Launch Studio.command](Launch%20Studio.command) on a Mac
+or run `make studio SCALE=2` with MAME and the ROMs installed. Click a
+picture to open an editor. The mouse drives the Apple II game port.
+Press P or W to choose from the keyboard.
+
+![Studio launcher](docs/images/studio.png)
+
+**ForthPaint** has eight tools, four ink patterns and live shape previews.
+Drag the pen across the canvas or click two corners to frame a drawing.
 
 ![ForthPaint](docs/images/app-paint.png)
+
+**ForthWrite** lets you click into a sentence to insert text, center a
+heading and cut, copy or paste whole lines. Words wrap as you type.
+
+![ForthWrite](docs/images/app-write.png)
+
+**Save before switching.** The editors share memory. After closing one,
+enter `DESK` at the prompt to pick another. The launcher creates
+`artwork/studio.dsk` on first use and keeps that copy across builds.
+Back it up with MAME closed. [Controls and reopening files](docs/DEMOS.md#studio).
+
+### Ledger
+
+Ledger keeps exact cents in double cells. Type `LEDGER` to load it,
+then `LEDGER` again to start a book. Try `1250 00 IN SALARY`, `3 15 OUT COFFEE`
+and `ENTRIES` on separate lines. Use nonnegative whole dollars and 0–99 cents.
 
 ![the ledger](docs/images/app-ledger.png)
 
@@ -237,7 +259,7 @@ to the Programs disk with `1 DRIVE` after a change, the way 1983 did it.
 **Two floppies.** The system disk boots in drive 1 with the OS, the help
 file and the tools; the Programs disk in drive 2 carries every example —
 Orbit Rescue, lunar lander, Breakout, the hat and the applications.
-The Programs disk has 19 sectors free. Use a separate disk for larger files.
+The Programs disk has only five sectors free. Use Studio for saved work.
 `2 DRIVE` switches, `1 DRIVE` comes home.
 
 **And, if you have one, a memory card.** A RamWorks-style card in the aux
@@ -882,7 +904,7 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # all 138 console cases, serially
+make test                # all 141 console cases, serially
 make test T="-j 4"       # four emulators, separate scratch disks and configs
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
@@ -1059,7 +1081,9 @@ every image in `docs/` was captured.
 `dist/2eforthos.dsk` is a bootable 140K DOS-order image, committed so the
 system can be run without cc65 or a2kit: it boots to the Forth prompt in
 about thirty seconds. `dist/programs.dsk` is the Programs disk beside it —
-the examples, the games, and the free space — for drive 2.
+the examples and games for drive 2. For the mouse desktop, mount a
+writable copy of `dist/studio.dsk` in drive 2 instead and enter
+`2 DRIVE DESK`. The Studio launcher does both steps automatically.
 
 **You still need the ROMs.** Apple's are not ours to redistribute and are not
 in this repository — `make roms` rebuilds the set from AppleWin and apple2js,

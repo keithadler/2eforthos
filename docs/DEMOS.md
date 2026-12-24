@@ -83,24 +83,64 @@ it by flying the glider four generations and checking where it landed.
 
 ![Life, a random soup a dozen generations in](images/demo-life.png)
 
+## Studio
+
+![Click an editor to launch it](images/studio.png)
+
+Run `make studio SCALE=2` or double-click **Launch Studio.command** on a
+Mac. MAME maps mouse motion to both joystick axes and left click to button
+one. On hardware, use the two paddles and button. No AppleMouse card is
+required. For other emulators, boot the system disk with a writable copy of
+`dist/studio.dsk` in drive 2 and enter `2 DRIVE DESK`.
+
+The desktop loads one editor at a time. Click its icon or press P or W.
+Allow time for the floppy to load. Esc takes you to Forth. Closing an
+editor also returns to Forth. Type `DESK` to choose again. Opening an
+editor replaces the previous editor and any later Forth definitions.
+Save first. With the ordinary Programs disk you can still load either
+editor by typing its name twice, but there is very little space to save.
+
+The Studio launcher keeps your working disk in `artwork/studio.dsk`.
+It starts with 472 free sectors. Back up that file with the emulator
+closed. To start a new disk, rename the working copy and launch again.
+The master in `dist/` is for fresh copies. Rebuilding the project and
+running `make clean` leave your working disk alone.
+
 ## PAINT — ForthPaint
 
-`examples/PAINT.FTH` — type `PAINT`; it fetches itself. The paddles (or
-the mouse, where the emulator maps it) aim a crosshair, the button inks,
-and the number keys pick the tool: pen, line, box, disc, flood fill.
-`X` turns on XOR drawing, so a mark made twice unmakes itself; `S` saves
-the screen as two binary files and `n1 n2 RESUME` puts a saved picture
-back on the easel. Every mark is made with the same drawing words you
-can type at the prompt — the program is a loop around the language.
+![Landscape drawn using the tools](images/app-paint.png)
+
+Pick a numbered tool or press 1–8. Drag the pen or eraser. For lines,
+frames and solid blocks, click once to anchor and again to finish. For a
+disc or ring, choose its center and then its edge. Esc cancels a preview.
+Fill flips a connected area between black and white. Click a swatch below
+the canvas for black, two grays or white. E and W select black and white.
+X switches to XOR drawing. Repeat the same mark to undo it in that mode.
+Click Clear twice to clear the sheet, or Q to leave.
+
+Save or S closes the canvas and asks for two filenames. Choose distinct
+names such as `LAKE.M` and `LAKE.A`. With Paint loaded, use `CAT` to
+find their numbers and enter `n1 n2 RESUME` in main, auxiliary order.
+For example, the first drawing on a fresh Studio disk is `3 4 RESUME`.
+A picture needs 68 sectors. Both halves include the screen layout.
 
 ## WRITE — ForthWrite
 
-`examples/WRITE.FTH` — type `WRITE` and start typing prose. When a word
-runs past the right margin it is carried whole onto the next line;
-RETURN ends a paragraph, DELETE rubs out, ESC finishes. `WLIST` reads
-the document back, `WSAVE` keeps it as a text file, `n WLOAD` continues
-a saved one. The document is the same shape EDIT uses, so the two open
-each other's files.
+![Flight log in ForthWrite](images/app-write.png)
+
+Click to place the insertion point. Return splits the line. Delete
+removes a character or joins the previous line if it fits. Up and down
+arrows change lines. Ctrl-B moves left and right arrow moves right.
+The toolbar operates on the current line. Paste inserts a copy below it.
+Center adjusts leading spaces, which persist in the text file. Up and
+Down on the toolbar move sixteen lines. The document holds 60 lines
+of up to 63 characters. New text wraps at 58 when space is available.
+
+Save closes the editor and asks for a filename. Esc or Close returns to
+Forth with the document still in memory. Use `WEDIT` to continue,
+`WLIST` to list it, or `WSAVE` to save. With Write loaded, enter
+`CAT` to find a document, then `n WLOAD WEDIT` with its file number.
+`WRITE` starts a new document.
 
 ## LEDGER
 

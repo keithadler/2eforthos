@@ -1,101 +1,117 @@
-\ PAINT.FTH -- ForthPaint: draw on 560x192 with the paddles.
-\
-\ The crosshair rides the two paddle knobs (or the mouse, on an emulator
-\ that maps it there) and the button puts ink down.  Number keys pick the
-\ tool, letters do the rest.  Every mark is made with the same drawing
-\ words you can type at the prompt -- this program is just a loop around
-\ them, which is rather the point.
-\
-\   1 PEN    hold the button and drag
-\   2 LINE   click the ends
-\   3 BOX    click two corners
-\   4 DISC   click centre, then edge
-\   5 FILL   click inside a shape
-\   W E      ink white / ink black (eraser)
-\   X        XOR on and off -- drawing twice undoes
-\   C        clear the sheet
-\   S        save and finish: two binary files, main then aux half
-\   Q        quit
-\
-\ Type PAINT.  RESUME loads a saved pair back: n1 n2 RESUME.
-
+\ ForthPaint. Input is an absolute game port, including MAME's mouse.
 : PAINT-- ;
+VARIABLE CX VARIABLE CY VARIABLE TOOL VARIABLE INK
+VARIABLE ANCH VARIABLE AX VARIABLE AY VARIABLE LASTB
+VARIABLE PX2 VARIABLE PY2 VARIABLE XR VARIABLE PEXIT VARIABLE PDRAG
+VARIABLE PASK VARIABLE PB
 
-VARIABLE CX VARIABLE CY                 \ the crosshair
-VARIABLE TOOL VARIABLE INK
-VARIABLE ANCH VARIABLE AX VARIABLE AY   \ first click of a two-click tool
-VARIABLE LASTB VARIABLE PX2 VARIABLE PY2 VARIABLE XR
-
-: CROSS ( -- )                          \ XOR, so drawing it twice removes it
+: AIM 0 PADDLE 559 255 */ CX ! 1 PADDLE 191 255 */ CY ! ;
+: CROSS
   -1 HXOR 3 HCOLOR
-  CX @ 6 - 0 MAX  CX @ 6 + 559 MIN  CY @ HLINE
-  CX @  CY @ 4 - 0 MAX  CY @ 4 + 191 MIN  HVLINE
+  CX @ 7 - 0 MAX CX @ 7 + 559 MIN CY @ HLINE
+  CX @ CY @ 4 - 0 MAX CY @ 4 + 191 MIN HVLINE
   0 HXOR ;
-
-: AIM ( -- )                            \ paddles to pixels
-  0 PADDLE 559 255 */ CX !
-  1 PADDLE 191 255 */ CY ! ;
-
-: INK! ( -- ) INK @ HCOLOR ;
-
-\ One press of the button, by tool.  Two-click tools remember the first
-\ click in ANCH and finish on the second.
-: 2CLICK? ( -- f )                      \ true on the finishing click
-  ANCH @ 0= IF CX @ AX ! CY @ AY ! -1 ANCH ! 0 ELSE 0 ANCH ! -1 THEN ;
-
-: DIST ( -- r )                         \ crosshair to anchor, roughly
-  CX @ AX @ - ABS  CY @ AY @ - ABS  MAX ;
-
-: PRESS ( -- )
+: INK! XR @ IF 3 ELSE INK @ THEN HCOLOR XR @ HXOR ;
+: 2CLICK? ANCH @ IF 0 ANCH ! -1 ELSE CX @ AX ! CY @ AY ! -1 ANCH ! 0 THEN ;
+\ Screen pixels are twice as tall as they are wide. Walk inward one
+\ scanline at a time, joining the outline where its slope is shallow.
+: DIST CX @ AX @ - ABS 2/ CY @ AY @ - ABS MAX
+  AX @ 86 - 2/ MIN 555 AX @ - 2/ MIN AY @ 18 - MIN 178 AY @ - MIN 0 MAX ;
+VARIABLE PR2 VARIABLE PH VARIABLE PU VARIABLE PSOLID
+: PSQ DUP * ;
+: PROW ( y -- )
+  >R AX @ PH @ - AX @ PH @ +
+  PSOLID @ IF R@ HLINE ELSE
+    OVER AX @ PU @ PH @ MAX - R@ HLINE AX @ PU @ PH @ MAX + SWAP R@ HLINE DROP
+  THEN R> DROP ;
+: PROUND ( solid -- )
+  PSOLID ! DIST DUP PSQ 4 * PR2 ! DUP 2* DUP PH ! PU !
+  1+ 0 DO
+    BEGIN PH @ PSQ I PSQ 4 * + PR2 @ > WHILE -1 PH +! REPEAT
+    AY @ I + PROW I IF AY @ I - PROW THEN PH @ 1- PU !
+  LOOP ;
+: PBOX AX @ CX @ MIN AX @ CX @ MAX AY @ CY @ MIN AY @ CY @ MAX ;
+: PLINE AX @ AY @ CX @ CY @ HLINE2 ;
+: PRESS
   INK!
   TOOL @ CASE
     1 OF PX2 @ PY2 @ CX @ CY @ HLINE2 ENDOF
-    2 OF 2CLICK? IF AX @ AY @ CX @ CY @ HLINE2 THEN ENDOF
-    3 OF 2CLICK? IF AX @ CX @ MIN  AX @ CX @ MAX
-                    AY @ CY @ MIN  AY @ CY @ MAX  HFRAME THEN ENDOF
-    4 OF 2CLICK? IF AX @ AY @ DIST HDISC THEN ENDOF
-    5 OF CX @ CY @ HFILL ENDOF
-  ENDCASE ;
-
-: KEYS ( -- f )                         \ true means keep painting
-  KEY? 0= IF -1 EXIT THEN
-  KEYC CASE
-    49 OF 1 TOOL ! ENDOF  50 OF 2 TOOL ! ENDOF
-    51 OF 3 TOOL ! ENDOF  52 OF 4 TOOL ! ENDOF
-    53 OF 5 TOOL ! ENDOF
-    87 OF 3 INK ! ENDOF   69 OF 0 INK ! ENDOF
-    88 OF XR @ 0= DUP XR ! HXOR ENDOF
-    67 OF HCLS ENDOF
-    83 OF 2 EXIT ENDOF                  \ save
-    81 OF 0 EXIT ENDOF                  \ quit
-  ENDCASE -1 ;
-
-: PSAVE ( -- )                          \ two files: main half, then aux
-  TEXT
-  ." MAIN HALF -- " $2000 8192 BSAVE
-  AUXBANK $2000 HERE 8192 MOVE MAINBANK
-  ." AUX HALF -- " HERE 8192 BSAVE
-  ." SAVED.  n1 n2 RESUME BRINGS IT BACK." CR ;
-
-: PLOOP ( -- n )                        \ 0 quit, 2 save
-  BEGIN
-    VBL CROSS AIM CROSS                 \ off, move, on
-    BTN DUP LASTB @ 0= AND IF CROSS PRESS CROSS THEN LASTB !
-    CX @ PX2 !  CY @ PY2 !
-    KEYS DUP -1 <>
-  UNTIL ;
-
-: PAINT ( -- )
-  HGR 0 HXOR 0 XR ! 1 TOOL ! 3 INK ! 0 ANCH ! 0 LASTB !
-  280 CX ! 96 CY !
-  PLOOP
-  2 = IF PSAVE ELSE TEXT THEN ;
-
-: RESUME ( n1 n2 -- )                   \ a saved pair, back on the easel
-  HGR
-  SWAP $2000 BLOAD DROP                 \ main half straight onto the screen
-  HERE BLOAD DROP                       \ aux half staged in the dictionary
-  AUXBANK HERE $2000 8192 MOVE MAINBANK ;
-
-: PHELP ." PAINT DRAWS.  PADDLES AIM, BUTTON INKS, 1-5 TOOLS." CR ;
+    2 OF 2CLICK? IF PLINE THEN ENDOF
+    3 OF 2CLICK? IF PBOX HFRAME THEN ENDOF
+    4 OF 2CLICK? IF -1 PROUND THEN ENDOF
+    5 OF 0 HXOR CX @ CY @ HPOINT IF 0 ELSE 3 THEN HCOLOR
+      85 556 17 179 HFRAME CX @ CY @ HFILL
+      0 HCOLOR 85 556 17 179 HFRAME ENDOF
+    6 OF 2CLICK? IF PBOX HBOX THEN ENDOF
+    7 OF 2CLICK? IF 0 PROUND THEN ENDOF
+    8 OF 3 HCOLOR 0 HXOR CX @ 6 - 86 MAX CX @ 6 + 555 MIN
+      CY @ 3 - 18 MAX CY @ 3 + 178 MIN HBOX ENDOF
+  ENDCASE 0 HXOR ;
+: PAPER? CX @ 86 556 WITHIN CY @ 18 179 WITHIN AND ;
+: POINTER+
+  CROSS ANCH @ PAPER? AND IF
+    -1 HXOR TOOL @ CASE
+      2 OF PLINE ENDOF
+      3 OF PBOX HFRAME ENDOF 6 OF PBOX HFRAME ENDOF
+      0 PROUND
+    ENDCASE 0 HXOR
+  THEN ;
+: PITEM DUP TOOL @ = TINV 1 SWAP 2 * 1+ TAT ;
+: PSWATCH 27 * 144 + ;
+: PPANEL
+  0 HXOR -1 TINV 0 0 TAT
+  T."   FORTHPAINT    SAVE    CLEAR    CLOSE                                        "
+  0 TINV 3 HCOLOR 0 559 9 HLINE
+  0 81 16 180 HFRAME 84 557 16 180 HFRAME
+  1 PITEM T."  1 PEN    " 2 PITEM T."  2 LINE   "
+  3 PITEM T."  3 FRAME  " 4 PITEM T."  4 DISC   "
+  5 PITEM T."  5 FILL   " 6 PITEM T."  6 BLOCK  "
+  7 PITEM T."  7 RING   " 8 PITEM T."  8 ERASE  "
+  0 TINV 1 20 TAT XR @ IF T."  [X] XOR  " ELSE T."  [ ] XOR  " THEN
+  1 23 TAT T." PATTERN" 13 23 TAT T." INK"
+  4 0 DO 3 HCOLOR I PSWATCH DUP 23 + 183 191 HFRAME
+    I HCOLOR I PSWATCH 2 + DUP 19 + 184 190 HBOX LOOP
+  3 HCOLOR INK @ PSWATCH DUP 23 + 182 HLINE
+  39 23 TAT PASK @ IF T." CLEAR? CLICK CLEAR AGAIN OR ESC   "
+  ELSE T." DRAG PEN   /   CLICK TWO ENDPOINTS" THEN ;
+: PUI 0 HCOLOR 140 255 182 191 HBOX PPANEL ;
+: PCLEAR PASK @ IF 3 HCOLOR 86 555 18 178 HBOX 0 PASK !
+  ELSE -1 PASK ! THEN 0 ANCH ! PUI ;
+: PKEY
+  DUP 97 123 WITHIN IF 32 - THEN
+  DUP 67 = IF DROP PCLEAR EXIT THEN
+  0 PASK ! 0 ANCH ! 0 PDRAG !
+  DUP 49 57 WITHIN IF 48 - TOOL ! ELSE CASE
+    87 OF 3 INK ! ENDOF 69 OF 0 INK ! ENDOF
+    88 OF XR @ 0= XR ! ENDOF
+    83 OF 2 PEXIT ! ENDOF 81 OF 1 PEXIT ! ENDOF
+  ENDCASE THEN PUI ;
+: PCOPY CX @ PX2 ! CY @ PY2 ! ;
+: PCLICK
+  CY @ 13 < IF CX @ 7 / DUP 14 22 WITHIN IF DROP 83 PKEY EXIT THEN
+    DUP 22 31 WITHIN IF DROP 67 PKEY EXIT THEN
+    31 40 WITHIN IF 81 PKEY THEN EXIT THEN
+  CY @ 181 > IF CX @ 144 252 WITHIN IF CX @ 144 - 27 / INK ! 27 PKEY THEN EXIT THEN
+  CX @ 82 < IF CY @ 16 / DUP 1 9 WITHIN IF 48 + PKEY ELSE DROP 88 PKEY THEN EXIT THEN
+  PAPER? IF PASK @ IF 27 PKEY EXIT THEN PCOPY PRESS
+    TOOL @ 1 = TOOL @ 8 = OR PDRAG ! THEN ;
+: PUPDATE
+  PB @ IF LASTB @ IF PDRAG @ IF PAPER? IF PRESS ELSE 0 PDRAG ! THEN THEN
+    ELSE PCLICK THEN ELSE 0 PDRAG ! THEN
+  PB @ LASTB ! PCOPY ;
+: PLOOP
+  0 ANCH ! 0 PEXIT ! 0 LASTB ! 0 PDRAG ! 0 PASK ! 0 XR !
+  1 TOOL ! 0 INK ! PPANEL AIM PCOPY POINTER+
+  BEGIN VBL BTN PB !
+    KEY? IF POINTER+ KEYC PKEY POINTER+ THEN
+    AIM CX @ PX2 @ <> CY @ PY2 @ <> OR PB @ LASTB @ <> OR IF
+      CX @ CY @ PX2 @ CX ! PY2 @ CY ! POINTER+ CY ! CX !
+      PUPDATE POINTER+
+    THEN PEXIT @ UNTIL
+  POINTER+ 0 HXOR 0 TINV TEXT
+  PEXIT @ 2 = IF NFREE @ 68 < IF ." NEED 68 SECTORS. SWITCH DISKS THEN PICSAVE." CR
+    ELSE PICSAVE THEN THEN ;
+: PAINT HGR 0 HXOR 3 HCOLOR 86 555 18 178 HBOX PLOOP ;
+: RESUME HGR PICLOAD PLOOP ;
+: PHELP ." PAINT OPENS THE EASEL. Q CLOSES. ESC CANCELS A SHAPE." CR ;
 PHELP

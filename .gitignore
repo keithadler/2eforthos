@@ -14,3 +14,6 @@ roms/
 
 # contest.py is imported by ad-hoc probe scripts, which leaves this behind
 __pycache__/
+
+# Personal Studio disk, including saved artwork and documents
+artwork/

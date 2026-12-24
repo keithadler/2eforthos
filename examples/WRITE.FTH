@@ -1,108 +1,130 @@
-\ WRITE.FTH -- ForthWrite: prose on the machine, with word wrap.
-\
-\ EDIT is for code, a line at a time.  This is for sentences: type and
-\ keep typing, and when a word runs past the right margin it is carried
-\ whole onto the next line -- the way every writer since the typewriter
-\ has wanted.  Delete rubs out, RETURN ends a paragraph, ESC finishes.
-\
-\   WRITE          start composing (into an empty document)
-\   WLIST          read the document back, numbered
-\   WSAVE          write it out as a text file, asking the name
-\   n WLOAD        read a text file in to continue it
-\
-\ Sixty lines of sixty-four characters, the same shape EDIT uses, so a
-\ document saved here loads there and back again.
-
+\ ForthWrite. Each line is a length byte followed by up to 63 characters.
 : WRITE-- ;
-
 60 CONSTANT WMAX
 64 CONSTANT WLEN
-58 CONSTANT WRAP                        \ wrap margin, with room for a space
+58 CONSTANT WRAP
 CREATE WBUF WMAX WLEN * ALLOT
-VARIABLE WLINES VARIABLE WCOL VARIABLE WESC
-
-: WLINE ( n -- addr ) WLEN * WBUF + ;
-: WCUR ( -- addr ) WLINES @ WLINE ;     \ the line being typed
-
-: WOPEN ( -- )                          \ start a fresh line
-  0 WCOL !  0 WCUR C! ;
-
-: WFLUSH ( -- )                         \ the current line is finished
-  WCOL @ WCUR C!
-  WLINES @ 1+ WMAX MIN WLINES ! WOPEN ;
-
-: WPUT ( c -- )                         \ one character onto the line
-  WCUR 1+ WCOL @ + C!  1 WCOL +! ;
-
-\ Carry the unfinished last word to the next line, whole.  Scan back for
-\ the space; everything after it moves down.
-VARIABLE WBRK VARIABLE WRUB
-: WWRAP ( -- )
-  WCOL @ WBRK !
-  BEGIN WBRK @ 0> WCUR 1+ WBRK @ + 1- C@ 32 <> AND WHILE -1 WBRK +! REPEAT
-  WBRK @ 0= IF WFLUSH 0 WRUB ! EXIT THEN   \ one huge word: just break it
-  WCOL @ WBRK @ - >R
-  WCUR 1+ WBRK @ +  PAD  R@ MOVE        \ the carried word, aside
-  R@ 1+ WRUB !                          \ it and the space before it
-  WBRK @ 1- 0 MAX WCOL ! WFLUSH
-  PAD WCUR 1+ R@ MOVE  R> WCOL ! ;
-
-\ The buffer wraps whole words; the screen does not, because every
-\ character was echoed as it was typed and the carried word is already
-\ sitting at the end of the line above.  So rub it out and print it
-\ again below.  Without this the buffer was right and the display said
-\ AND TH / IS ONE, which is the thing this program exists not to do.
-: WRDRAW ( -- )
-  WRUB @ 0 ?DO 8 EMIT 32 EMIT 8 EMIT LOOP
-  CR
-  WCOL @ 0 ?DO WCUR 1+ I + C@ EMIT LOOP ;
-
-: WKEY ( -- c ) BEGIN KEY? UNTIL KEYC ;
-
-: WSHOW ( c -- ) EMIT ;                 \ echo as we go
-
-: WRITE1 ( -- )                         \ one keystroke of composing
-  WKEY
-  DUP 27 = IF DROP -1 WESC ! EXIT THEN
-  DUP 13 = IF DROP WFLUSH CR EXIT THEN
-  DUP 8 = IF DROP
-    WCOL @ 0> IF -1 WCOL +! 8 EMIT 32 EMIT 8 EMIT THEN EXIT THEN
-  DUP 32 < IF DROP EXIT THEN
-  DUP WSHOW WPUT
-  WCOL @ WRAP > IF WWRAP WRDRAW THEN ;
-
-: WRITE ( -- )
-  0 WLINES ! WOPEN 0 WESC !
-  PAGE ." FORTHWRITE.  ESC ENDS, RETURN IS A PARAGRAPH." CR CR
-  BEGIN WRITE1 WESC @ WLINES @ WMAX < 0= OR UNTIL
-  WCOL @ 0> IF WFLUSH THEN
-  CR ." -- " WLINES @ . ." LINES.  WLIST READS, WSAVE KEEPS." CR ;
-
-: WLIST ( -- )
-  WLINES @ 0 ?DO I 2 .R ." : " I WLINE COUNT TYPE CR LOOP ;
-
-\ flattened with a return after each line, which SAVE wants and any
-\ text-file reader understands
+CREATE WCLIP 64 ALLOT
+VARIABLE WLINES VARIABLE WCOL VARIABLE WESC VARIABLE WBRK
+VARIABLE WROW# VARIABLE WP VARIABLE WT VARIABLE WD VARIABLE WH
+VARIABLE WMX VARIABLE WMY VARIABLE WB VARIABLE WOLD
+: WLINE 64 * WBUF + ;
+: WCUR WLINES @ WLINE ;
+: WOPEN 0 WCOL ! WLINES @ WMAX < IF 0 WCUR C! THEN ;
+: WFLUSH WLINES @ WMAX < IF WCOL @ WCUR C! 1 WLINES +! WOPEN THEN ;
+: WPUT WLINES @ WMAX < WCOL @ 63 < AND IF
+  WCUR 1+ WCOL @ + C! 1 WCOL +! ELSE DROP THEN ;
+: WBREAK WBRK !
+  BEGIN WBRK @ 0> OVER WBRK @ + C@ 32 <> AND WHILE -1 WBRK +! REPEAT DROP ;
+: WWRAP WLINES @ 59 < IF WCUR WCOL @ WBREAK
+  WBRK @ 0= IF WFLUSH EXIT THEN
+  WCOL @ WBRK @ - >R WCUR 1+ WBRK @ + PAD R@ MOVE
+  WBRK @ 1- WCOL ! WFLUSH PAD WCUR 1+ R@ MOVE R> WCOL ! THEN ;
+: WLIST WLINES @ 0 ?DO I 2 .R ." : " I WLINE COUNT TYPE CR LOOP ;
 VARIABLE WFP
-: WFLAT ( -- addr len )
-  HERE WFP !
-  WLINES @ 0 ?DO
-    I WLINE COUNT DUP >R WFP @ SWAP MOVE
-    R> WFP +!  13 WFP @ C!  1 WFP +!
-  LOOP
-  HERE WFP @ HERE - ;
-: WSAVE ( -- ) WFLAT SAVE ;
+: WFLAT HERE WFP ! WLINES @ 0 ?DO
+  I WLINE COUNT DUP >R WFP @ SWAP MOVE R> WFP +!
+  13 WFP @ C! 1 WFP +! LOOP HERE WFP @ HERE - ;
+: WSAVE UNUSED WLINES @ 64 * < IF ." NO ROOM" EXIT THEN WFLAT DUP 255 + 256 / 1+ NFREE @ > IF 2DROP ." DISK FULL" EXIT THEN SAVE ;
+: WLOAD FOPEN 0= IF ." CANNOT OPEN IT" CR EXIT THEN
+  0 WLINES ! BEGIN PAD 63 DFGETS >R DUP 0> R@ 0= OR IF
+    DUP WCUR C! PAD WCUR 1+ ROT MOVE 1 WLINES +! ELSE DROP THEN
+  R> WLINES @ 60 = OR UNTIL FCLOSE ;
 
-: WLOAD ( n -- )                        \ a text file back into the buffer
-  0 WLINES !
-  FOPEN 0= IF ." CANNOT OPEN IT" CR EXIT THEN
+\ Editing works directly on the same records as WLIST and WSAVE.
+: WREC WROW# @ WLINE ;
+: WLEN@ WREC C@ ;
+: WAT WREC 1+ WP @ + ;
+: WTAIL WLINES @ WROW# @ - 1- 64 * ;
+: WNEXT WREC 64 + ;
+: WDIRTY -1 WD ! ;
+: WROOM WLINES @ 60 < ;
+: WADD WNEXT WNEXT 64 + WTAIL MOVE WTAIL IF WDIRTY THEN 1 WLINES +! ;
+: WREMOVE WNEXT WREC WTAIL MOVE -1 WLINES +! WDIRTY ;
+: WSPLIT WROOM IF WADD WLEN@ WP @ - DUP WNEXT C!
+  WAT WNEXT 1+ ROT MOVE WP @ WREC C! 1 WROW# +! 0 WP ! THEN ;
+: WDEL WP @ IF -1 WP +! WAT 1+ WAT WLEN@ WP @ - 1- MOVE
+    WLEN@ 1- WREC C! EXIT THEN
+  WROW# @ IF WREC 64 - C@ WLEN@ + 64 < IF
+    WREC 64 - C@ WP ! WREC 1+ WREC 63 - WP @ + WLEN@ MOVE
+    WLEN@ WP @ + WREC 64 - C! WREMOVE -1 WROW# +! THEN THEN ;
+: WINSERT WLEN@ 63 = IF DROP EXIT THEN
+  WAT DUP 1+ WLEN@ WP @ - MOVE WAT C! 1 WP +! WLEN@ 1+ WREC C!
+  WP @ WLEN@ = WP @ WRAP > AND WROOM AND IF
+    WREC WP @ WBREAK WBRK @ IF WBRK @ WP ! WSPLIT
+      WREC 64 - DUP C@ 1- SWAP C! WLEN@ WP ! ELSE WSPLIT THEN THEN ;
+: WCOPY WREC WCLIP 64 MOVE -1 WH ! ;
+: WCUT WCOPY WLINES @ 1 > IF WREMOVE WROW# @ WLINES @ 1- MIN WROW# !
+  ELSE 0 WREC C! THEN 0 WP ! ;
+: WPASTE WH @ WROOM AND IF WADD WDIRTY 1 WROW# +! WCLIP WREC 64 MOVE WLEN@ WP ! THEN ;
+: WCENTER
+  BEGIN WLEN@ 0> WREC 1+ C@ 32 = AND WHILE 1 WP ! WDEL REPEAT
+  58 WLEN@ - 2 / 0 MAX DUP >R WREC 1+ DUP ROT + WLEN@ MOVE
+  WREC 1+ R@ BLANK WLEN@ R> + DUP WREC C! WP ! ;
+
+\ Sixteen visible rows. Redraw one line for ordinary typing.
+VARIABLE WX VARIABLE WY
+: WTYPE WY ! WX ! 0 ?DO DUP I + C@ WX @ I + WY @ CPUT LOOP DROP ;
+: WBAR PAGE -1 CINV
+  S"    FORTHWRITE                     DOCUMENT                           2E FORTH   " 0 0 WTYPE
+  0 CINV S"    CUT      COPY      PASTE     CENTER     UP       DOWN      SAVE      CLOSE" 0 1 WTYPE
+  S" +----1----+----2----+----3----+----4----+----5----+----6----+---" 8 3 WTYPE
+  S" +----+----+----+----+----+----+----+----+----+----+----+----+---" 8 21 WTYPE
+  -1 CINV S"    CLICK TO EDIT    RETURN SPLITS    DELETE JOINS    ESC CLOSES                 " 0 23 WTYPE
+  0 CINV ;
+: WROW WROW# @ WT @ - 5 + ;
+\ Buffer keystrokes that arrive while a structural edit repaints the page.
+CREATE WQUEUE 32 ALLOT
+VARIABLE WHEAD VARIABLE WEND
+: WPOLL KEY? IF WEND @ 1+ 32 MOD DUP WHEAD @ <> IF
+  KEYC WQUEUE WEND @ + C! WEND ! ELSE DROP THEN THEN ;
+: WPOP WQUEUE WHEAD @ + C@ WHEAD @ 1+ 32 MOD WHEAD ! ;
+: WDISPLAY ( n -- )
+  WPOLL DUP WT @ - 5 + >R
+  -1 CINV 32 5 R@ CPUT 32 74 R@ CPUT 0 CINV
+  DUP WLINES @ < IF WLINE COUNT 2DUP 8 R@ WTYPE NIP ELSE DROP 0 THEN
+  R> WY ! 64 SWAP ?DO 32 8 I + WY @ CPUT LOOP ;
+: WCARET WP @ 0 MAX WLEN@ MIN WP !
+  -1 CINV WP @ WLEN@ < IF WAT C@ ELSE 32 THEN WP @ 8 + WROW CPUT 0 CINV ;
+: WSHOW
+  WROW# @ WT @ - 0 16 WITHIN 0= IF WROW# @ 8 - 0 MAX 44 MIN WT ! WDIRTY THEN
+  WD @ IF 16 0 DO WT @ I + WDISPLAY LOOP 0 WD ! THEN WCARET ;
+: WSHIFT WROW# @ + 0 MAX WLINES @ 1- MIN WROW# ! ;
+: WCLICK WMY @ 0= IF EXIT THEN WMY @ 3 < IF WMX @ 10 / CASE
+    0 OF WCUT ENDOF 1 OF WCOPY ENDOF 2 OF WPASTE ENDOF 3 OF WCENTER ENDOF
+    4 OF -16 WSHIFT ENDOF 5 OF 16 WSHIFT ENDOF
+    6 OF 2 WESC ! ENDOF 7 OF 1 WESC ! ENDOF ENDCASE EXIT THEN
+  WMY @ 5 21 WITHIN IF WMY @ 5 - WT @ + WLINES @ 1- MIN WROW# !
+    WMX @ 8 - WP ! THEN ;
+: WKEY DUP 32 127 WITHIN IF WINSERT EXIT THEN CASE
+  27 OF 1 WESC ! ENDOF 13 OF WSPLIT ENDOF 8 OF WDEL ENDOF 127 OF WDEL ENDOF
+  21 OF 1 WP +! ENDOF 2 OF -1 WP +! ENDOF
+  11 OF -1 WSHIFT ENDOF 10 OF 1 WSHIFT ENDOF ENDCASE ;
+
+\ Save the actual text cell under the pointer, including inverse video.
+: WMADDR WMX @ 2 / 1024 + WMY @ 8 MOD 128 * + WMY @ 8 / 40 * +
+  WMX @ 1 AND 0= IF AUXBANK THEN ;
+: WMHIDE WOLD @ WMADDR C! MAINBANK ;
+: WMAIM 0 PADDLE 80 256 */ 1 PADDLE 24 256 */ ;
+: WMOUSE WMADDR DUP C@ WOLD ! 43 SWAP C! MAINBANK ;
+: WTRACK WMAIM 2DUP WMY @ <> SWAP WMX @ <> OR IF
+    WMHIDE WMY ! WMX ! WMOUSE ELSE 2DROP THEN ;
+: WTYPEKEY WPOP DUP 32 127 WITHIN WP @ WLEN@ = AND WP @ WRAP < AND IF
+    DUP WP @ 8 + WROW CPUT WINSERT WCARET EXIT THEN
+  WROW# @ >R WKEY R> DUP WDISPLAY WROW# @ <> WD @ 0= AND IF
+    WROW# @ WT @ - 0 16 WITHIN IF WROW# @ WDISPLAY THEN THEN WSHOW ;
+: WEDIT
+  WLINES @ 0= IF 1 WLINES ! 0 WBUF C! THEN
+  0 WHEAD ! 0 WEND ! 0 WESC ! 0 WB ! 0 WT ! 0 WROW# ! 0 WP ! WBAR WDIRTY WSHOW
+  WMAIM WMY ! WMX ! WMOUSE
   BEGIN
-    WLINES @ WMAX < 0= IF FCLOSE EXIT THEN
-    PAD WLEN 1- DFGETS SWAP DUP 0> IF
-      DUP WCUR C!  PAD WCUR 1+ ROT MOVE
-      WLINES @ 1+ WLINES !
-    ELSE DROP THEN
-  UNTIL FCLOSE ;
-
-: WHELP ." WRITE COMPOSES WITH WORD WRAP.  ESC ENDS." CR ;
+    WPOLL WHEAD @ WEND @ <> IF WMHIDE WTYPEKEY WMOUSE ELSE
+      WTRACK BTN DUP WB @ 0= AND IF
+        WMHIDE WROW# @ >R WCLICK R> WDISPLAY WSHOW WMOUSE
+      THEN WB !
+    THEN WESC @ UNTIL
+  WMHIDE 0 CINV PAGE WESC @ 2 = IF WSAVE THEN
+  ." WEDIT CONTINUES. WLIST READS. WSAVE KEEPS." CR ;
+: WRITE 0 WLINES ! WEDIT ;
+: WHELP ." WRITE STARTS NEW. N WLOAD THEN WEDIT OPENS A FILE." CR ;
 WHELP

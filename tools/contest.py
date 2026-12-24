@@ -33,6 +33,17 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LBL  = ROOT / "build" / "forth.lbl"
 ZP   = ROOT / "src" / "zp.inc"
 
+def stroke(*points):
+    """One button gesture, from a single click to a freehand stroke."""
+    commands = [f"point {x} {y}" for x, y in points]
+    commands.insert(1, "press")
+    return "\n".join(commands + ["release"])
+
+
+def keys(text):
+    return "key " + " ".join(str(ord(ch)) for ch in text)
+
+
 # Raster row 96 of the hi-res screen, which is where the line tests draw:
 # $2000 + $400*(96 mod 8) + $80*((96/8) mod 8) + $28*(96/64)
 ROW96 = 0x2228
@@ -206,6 +217,8 @@ TESTS = {
     nonzero 2228 40
     type HCLS 280 96 60 HDISC
     nonzero 2228 40
+    type 280 66 HPOINT 280 126 HPOINT
+    stack -1 -1
     type TEXT
 """,
 
@@ -1460,6 +1473,118 @@ TESTS = {
 
 # ForthPaint: the tools driven by hand -- pen segment, the two-click
 # state machine, and a disc -- with the crosshair loop left out of it.
+# Drive the actual UI through the game port and reopen the files on disk.
+"studio-switch": """
+    wait 300
+    type 2 DRIVE DESK
+    wait 3900
+    key 80
+    wait 5200
+    key 81
+    wait 180
+    depth 0
+    type DESK
+    wait 780
+    point 390 95
+    press
+    release
+    wait 6800
+    key 84 69 83 84
+    wait 200
+    key 27
+    wait 240
+    depth 0
+    type WLINES @ WBUF C@ WBUF 2 + C@
+    stack 69 4 1
+""",
+
+"studio-paint": """
+    wait 300
+    type 2 DRIVE DESK
+    wait 3900
+    point 148 96
+    press
+    release
+    wait 5200
+    point 160 80
+    press
+    point 260 80
+    release
+    point 36 102
+    press
+    release
+    point 310 90
+    press
+    release
+    point 390 125
+    press
+    release
+    point 120 5
+    press
+    release
+    wait 300
+    type MAINPIC
+    wait 2250
+    type AUXPIC
+    wait 2250
+    filesabs 5
+    depth 0
+    type TOOL @ 200 79 HPOINT 350 100 HPOINT 420 100 HPOINT
+    stack -1 0 0 6
+    clear
+    type S" MAINPIC" FINDF S" AUXPIC" FINDF RESUME
+    wait 4600
+    key 81
+    wait 300
+    depth 0
+    type 350 100 HPOINT 357 100 HPOINT 420 100 HPOINT
+    stack -1 0 0
+""",
+
+"studio-write": """
+    wait 300
+    type 2 DRIVE DESK
+    wait 5500
+    point 390 96
+    press
+    release
+    wait 7400
+    key 65 67
+    point 64 45
+    press
+    release
+    key 66
+    wait 180
+    point 100 12
+    press
+    release
+    point 170 12
+    press
+    release
+    wait 480
+    point 440 12
+    press
+    release
+    wait 360
+    type LETTER
+    wait 2400
+    filesabs 4
+    depth 0
+    type WLINES @ WBUF C@ WBUF 2 + C@ 1 WLINE 2 + C@
+    stack 66 66 3 2
+    clear
+    type 0 WLINES ! S" LETTER" FINDF WLOAD
+    wait 1200
+    type WLINES @ 1 WLINE 3 + C@
+    stack 67 2
+    clear
+    type 0 WROW# ! 1 WP ! WSPLIT WLINES @ WLEN@ WDEL WLINES @ WLEN@
+    stack 3 2 2 3
+    clear
+    type WCUT WLINES @ WPASTE WLINES @ WLEN@
+    stack 3 2 1
+""",
+
 "paint": """
     wait 300
     type PAINT
@@ -1479,9 +1604,9 @@ TESTS = {
     clear
     type 300 CX ! 100 CY ! 4 TOOL ! 0 ANCH ! PRESS 320 CX ! PRESS
     wait 900
-    type 310 100 HPOINT
+    type 310 100 HPOINT 300 90 HPOINT 300 110 HPOINT
     wait 300
-    stack -1
+    stack -1 -1 -1
     type TEXT
 """,
 
@@ -2366,22 +2491,46 @@ TESTS = {
     type Q
 """,
 
-"shot-paint": """
+"shot-paint": f"""
     wait 300
     type PAINT
-    wait 4200
-    clear
-    type HGR HCLS
-    type 3 INK ! INK! 40 520 20 170 HFRAME
-    type 150 110 42 HDISC  0 HCOLOR 150 110 20 HDISC
-    type 3 HCOLOR 300 150 340 150 HLINE2 340 150 320 60 HLINE2
-    type 320 60 300 150 HLINE2 321 100 HFILL
-    type 430 70 26 HCIRCLE 400 470 120 155 HFRAME
-    wait 1800
-    type 250 CX ! 90 CY ! CROSS
-    wait 600
+    wait 5200
+    type PAINT
+    wait 900
+    {stroke((40, 55))}
+    {stroke((116, 33))}
+    {stroke((504, 162))}
+    {stroke((40, 71))}
+    {stroke((391, 69))}
+    {stroke((411, 69))}
+    {stroke((40, 25))}
+    {stroke((116, 126), (214, 61), (307, 126), (351, 92), (434, 126), (504, 126))}
+    {stroke((116, 126), (434, 126))}
+    {stroke((172, 89), (205, 83), (224, 92), (243, 81))}
+    {stroke((312, 121), (347, 106), (355, 109), (375, 102))}
+    {stroke((40, 89))}
+    {stroke((214, 112))}
+    wait 360
+    {stroke((195, 187))}
+    {stroke((40, 102))}
+    {stroke((118, 130))}
+    {stroke((501, 133))}
+    {stroke((144, 141))}
+    {stroke((310, 143))}
+    {stroke((320, 141))}
+    {stroke((459, 143))}
+    {stroke((221, 149))}
+    {stroke((391, 151))}
+    {stroke((146, 188))}
+    {stroke((40, 26))}
+    {stroke((280, 61), (289, 58), (298, 62), (308, 57), (318, 59))}
+    {stroke((304, 73), (312, 70), (320, 73), (326, 69), (333, 70))}
+    point 458 60
+    wait 240
     shot
-    type TEXT
+    key 81
+    wait 180
+    depth 0
 """,
 
 "shot-ledger": """
@@ -2405,23 +2554,30 @@ TESTS = {
 
 # The tools and the language features that had no picture.  Each is a
 # console session a person could have typed.
-"shot-write": """
+"shot-write": f"""
     wait 300
-    type 2 DRIVE
-    wait 900
     type WRITE
-    wait 6000
-    clear
-    type PAGE
+    wait 6500
     type WRITE
-    wait 600
-    key 84 72 69 32 65 80 80 76 69 32 73 73 32 87 65 83 32 83 79 76 68 32 87 73 84 72 32 65 32 87 79 82 68
-    key 32 80 82 79 67 69 83 83 79 82 32 73 78 32 77 73 78 68 44 32 65 78 68 32 84 72 73 83 32 79 78 69
-    key 32 87 82 65 80 83 32 87 72 79 76 69 32 87 79 82 68 83 32 79 78 84 79 32 84 72 69 32 78 69 88 84
-    key 32 76 73 78 69 32 82 65 84 72 69 82 32 84 72 65 78 32 83 80 76 73 84 84 73 78 71 32 84 72 69 77 46
-    wait 1800
+    wait 800
+    {keys('ORBIT RESCUE')}
+    wait 100
+    {stroke((240, 12))}
+    wait 240
+    {keys(chr(13) * 2 + 'FLIGHT LOG    /    SECTOR 03' + chr(13) * 2)}
+    wait 100
+    {keys('The last pod drifted over the city just before sunrise. We crossed the upper lane, missed a mine and brought everyone home.')}
+    wait 100
+    {keys(chr(13) * 2 + 'PODS RECOVERED    12' + chr(13) + 'HULL DAMAGE        0' + chr(13) * 2)}
+    wait 100
+    {keys('Next flight at dusk.')}
+    wait 100
+    point 365 132
+    wait 180
     shot
     key 27
+    wait 300
+    depth 0
 """,
 
 "shot-edit": """
@@ -3389,7 +3545,8 @@ def run(name, script, keep_shots=False):
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
         work = pathlib.Path(tmp)
         for disk in ("forth.dsk", "programs.dsk"):
-            shutil.copyfile(ROOT / "build" / disk, work / disk)
+            source = "studio.dsk" if disk == "programs.dsk" and name.startswith("studio-") else disk
+            shutil.copyfile(ROOT / "build" / source, work / disk)
         cfg = ROOT / "cfg" / "apple2ee.cfg"
         if cfg.exists():
             (work / "cfg").mkdir()
