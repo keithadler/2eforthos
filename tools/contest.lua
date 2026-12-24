@@ -400,15 +400,13 @@ end
 SUBSCRIPTION = emu.add_machine_frame_notifier(function()
     frames = frames + 1
     if phase == "wait" then
-        -- The greeting fills NFREE at the end of the boot source, so a
-        -- non-zero NFREE means the console is up and waiting.  Waiting on a
-        -- frame count instead would move the finish line every time the
-        -- image changed size.
+        -- A full disk has zero free sectors. Recovery can also leave
+        -- NFREE at -1. Wait for the actual prompt in both cases.
         if frames < 600 then return end
         mem = mem or manager.machine.devices[":maincpu"].spaces["program"]
         if frames % 30 ~= 0 then return end
         local a = varaddr("NFREE")
-        if not a or w(a) == 0 then
+        if not a or not atprompt() then
             if frames < READY then return end
             print("FAIL the console never came up")
             manager.machine:exit()

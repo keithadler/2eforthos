@@ -167,7 +167,7 @@ VARIABLE 'ARD VARIABLE 'AWR VARIABLE 'D3F
 : DSETTLE WROTE @ IF 0 DSEEK DPAUSE 0 WROTE ! THEN ;
 : RD ( t s addr -- ok )
   RDA ! RDS ! RDT !
-  DRV @ 3 = IF RDT @ RDS @ RDA @ 'ARD @ EXECUTE EXIT THEN
+  DRV @ 3 = IF RDT @ RDS @ RDA @ 'ARD @ EXECUTE DUP 0= DERR ! EXIT THEN
   DSETTLE
   DTRIES 0 DO
     RDT @ RDS @ RDA @ DREAD DUP DERR !
@@ -176,10 +176,10 @@ VARIABLE 'ARD VARIABLE 'AWR VARIABLE 'D3F
   LOOP 0 ;
 : WR ( t s addr -- ok )
   RDA ! RDS ! RDT !
-  DRV @ 3 = IF RDT @ RDS @ RDA @ 'AWR @ EXECUTE EXIT THEN
-  DTRIES 0 DO
+  DRV @ 3 = IF RDT @ RDS @ RDA @ 'AWR @ EXECUTE DUP 0= DERR ! EXIT THEN
+  -1 WROTE ! DTRIES 0 DO
     RDT @ RDS @ RDA @ DWRITE DUP DERR !
-    0= IF -1 -1 WROTE ! UNLOOP EXIT THEN
+    0= IF -1 UNLOOP EXIT THEN
     DPAUSE
   LOOP 0 ;
 : DISKERR ." DISK ERROR " DERR @ . CR ;
@@ -202,41 +202,50 @@ VARIABLE NFILE VARIABLE NFREE VARIABLE CTRK VARIABLE CSEC VARIABLE ESRC
     ESRC @ 3 + NFILE @ CATENT 6 + 30 CMOVE
     1 NFILE +! THEN ;
 
-\ VTOC is track 17 sector 0 and names the first catalog sector; each catalog
-\ sector names the next.  A $00 first byte ends the catalog, $FF is a
-\ deleted entry.
-\ A read that fails is not the end of the chain, and must not be taken for
-\ it: doing that reported a fraction of the disk as the whole of it, with an
-\ OK after it.  Say so instead.
-\ The whole of track 17 is read once, up front, and the sector reads below
-\ are served from that: fifteen reads that each waited a revolution became
-\ one that takes two.  The cache lives only for this word -- see TCACHE.
-\ Catalog links must stay on track 17. A visited bit catches loops.
+\ Cache track 17 only while scanning. Publish no partial catalog on a
+\ read failure. The visited bitset catches repeated links.
 VARIABLE CSEEN
 : BADLINK 4 DERR ! DISKERR ;
 : CATLINK CTRK @ 17 = CSEC @ 1 16 WITHIN AND IF
   1 CSEC @ LSHIFT DUP CSEEN @ AND 0= IF CSEEN @ OR CSEEN ! -1 EXIT THEN DROP
   THEN 0 ;
-: CATLOAD 0 NFILE ! 0 CSEEN !
-  DRV @ 3 < IF 17 TCACHE THEN
-  17 0 SECBUF RD 0= IF DISKERR TCDROP EXIT THEN
-  SECBUF 1+ C@ CTRK !  SECBUF 2 + C@ CSEC !
+\ Recover before exposing a catalog or allocating another sector. The
+\ pending VTOC contains both maps and fingerprints of both catalog states.
+\ A controller can report success without changing the medium. Verify
+\ every list and both versions of the allocation map before proceeding.
+: VERIFIED ( original readback -- ok )
+  256 0 DO 2DUP I + @ SWAP I + @ <> IF
+    2DROP 4 DERR ! 0 UNLOOP EXIT THEN 2 +LOOP 2DROP -1 ;
+: VWRITE 17 0 VTOCBUF WR IF 17 0 TSBUF RD IF
+    VTOCBUF TSBUF VERIFIED EXIT THEN THEN 0 ;
+: VREAD 17 0 VTOCBUF RD 0= IF 0 EXIT THEN
+  JSTATE ?DUP IF
+    DUP 0< IF DROP 4 DERR ! 0 EXIT THEN
+    17 SWAP SECBUF RD 0= IF 0 EXIT THEN
+    JRESOLVE IF VWRITE EXIT THEN 4 DERR ! 0 EXIT
+  THEN -1 ;
+\ free sectors, counted out of the VTOC's four-byte-per-track bitmap
+: FIRSTTRACK DRV @ 1 = IF SRCEND 1+ ELSE 1 THEN ;
+: BITS 0 SWAP 8 0 DO DUP 1 AND ROT + SWAP 2/ LOOP DROP ;
+: COUNTMAP 0
+  35 FIRSTTRACK DO I 17 <> IF VTOCBUF 56 + I 4 * +
+    DUP C@ BITS SWAP 1+ C@ BITS + + THEN LOOP ;
+
+: CATLOAD 0 NFILE ! -1 NFREE ! 0 CSEEN !
+  DSETTLE DRV @ 3 < IF 17 TCACHE THEN
+  VREAD 0= IF DISKERR TCDROP EXIT THEN
+  VTOCBUF 1+ C@ CTRK ! VTOCBUF 2 + C@ CSEC !
   BEGIN CTRK @ WHILE
     CATLINK 0= IF BADLINK TCDROP 0 NFILE ! EXIT THEN
-    CTRK @ CSEC @ SECBUF RD 0= IF DISKERR 0 NFILE ! 0 CTRK ! ELSE
+    CTRK @ CSEC @ SECBUF RD 0= IF DISKERR 0 NFILE ! TCDROP EXIT ELSE
       7 0 DO SECBUF 11 + I 35 * +
         DUP C@ 0= IF DROP ELSE
         DUP C@ 255 = IF DROP ELSE CATADD THEN THEN LOOP
       SECBUF 1+ C@ SECBUF 2 + C@ CSEC ! CTRK !
     THEN
-  REPEAT TCDROP ;
+  REPEAT TCDROP COUNTMAP NFREE ! ;
 
-\ free sectors, counted out of the VTOC's four-byte-per-track bitmap
-: FIRSTTRACK DRV @ 1 = IF SRCEND 1+ ELSE 1 THEN ;
-: BITS 0 SWAP 8 0 DO DUP 1 AND ROT + SWAP 2/ LOOP DROP ;
-: FREE 17 0 SECBUF RD 0= IF DISKERR 0 EXIT THEN 0
-  35 FIRSTTRACK DO I 17 <> IF SECBUF 56 + I 4 * +
-    DUP C@ BITS SWAP 1+ C@ BITS + + THEN LOOP ;
+: FREE VREAD IF COUNTMAP ELSE DISKERR 0 THEN ;
 
 \ Three drives.  Drive 1 is the system's own disk; drive 2 the Programs
 \ disk, all free space and no kernel underneath it -- where anything big
@@ -250,7 +259,7 @@ VARIABLE CSEEN
   DUP 3 = 'ARD @ 0= AND IF DROP ." TYPE RAMDISK FIRST" CR EXIT THEN
   SEL
   DRV @ 3 = IF 'D3F @ EXECUTE THEN
-  CATLOAD FREE NFREE !
+  CATLOAD
   ." DRIVE " DRV @ . NFILE @ . ." FILES " NFREE @ . ." FREE" CR ;
 
 \ Find a file by name rather than number: -1 when it is not there.  The
@@ -313,26 +322,37 @@ VARIABLE FA
   FSEC SECBUF WR 0= IF DISKERR EXIT THEN
   CATLOAD ;
 
-\ A DO LOOP always runs once, so a zero shift count needs guarding.
-: 1<< 1 SWAP DUP 0> IF 0 DO 2* LOOP ELSE DROP THEN ;
+\ Each track has two live bitmap bytes followed by two reserved bytes.
+: MAPBIT ( t s -- addr mask )
+  SWAP 4 * VTOCBUF 56 + + OVER 8 < IF 1+ THEN SWAP 7 AND 1 SWAP LSHIFT ;
+: SFREE? MAPBIT SWAP C@ AND 0<> ;
+: STAKE MAPBIT INVERT OVER C@ AND SWAP C! ;
+: STARTMAP
+  NFREE @ 0< IF CATLOAD NFREE @ 0< IF ABORT THEN THEN
+  VREAD 0= IF DISKERR ABORT THEN
+  VTOCBUF 56 + 35 0 DO
+    DUP 2 + @ IF BADLINK ABORT THEN
+    DUP @ OVER 2 + ! 4 +
+  LOOP DROP ;
 
-\ A set bit in the VTOC bitmap means free.  Four bytes per track: byte 0
-\ covers sectors 15-8 and byte 1 covers 7-0, which is why the byte to touch
-\ depends on which half the sector is in.
-VARIABLE QT VARIABLE QS VARIABLE QB
-: QADDR QT @ 4 * 56 + VTOCBUF + QS @ 8 < IF 1+ THEN QB ! ;
-: QBIT QS @ 8 < IF QS @ ELSE QS @ 8 - THEN 1<< ;
-: SFREE? QS ! QT ! QADDR QB @ C@ QBIT AND 0<> ;
-: STAKE QS ! QT ! QADDR QB @ DUP C@ QBIT INVERT AND SWAP C! ;
+\ Even a failed write may have reached the platter. Re-read the disk
+\ after either outcome. Never undo an allocation solely on a driver error.
+: COMMIT ( catalog-sector deleting -- )
+  OVER >R JARM 0= IF BADLINK ABORT THEN
+  NFILE @ VWRITE IF 17 R@ SECBUF WR ELSE 0 THEN
+  0= IF DISKERR THEN R> DROP
+  CATLOAD NFREE @ 0< IF CATLOAD THEN
+  NFILE @ = NFREE @ 0< 0= AND IF ." NO CHANGE" CR THEN ;
 
 : DATA? OVER FIRSTTRACK 35 WITHIN 2 PICK 17 <> AND OVER 16 U< AND ;
 \ An already free sector also detects a repeated or cyclic list.
 : FREESEC DATA? 0= IF BADLINK ABORT THEN
-  SFREE? IF BADLINK ABORT THEN QB @ DUP C@ QBIT OR SWAP C! ;
+  2DUP SFREE? IF BADLINK ABORT THEN MAPBIT OVER C@ OR SWAP C! ;
 
 \ Walk a file's track/sector list, freeing every data sector it names and
 \ then the list sectors themselves.  Track 0 holds the boot sector and is
 \ never allocated to a file, so a zero track byte means an unused slot.
+\ List cursor on delete, first list address on save.
 VARIABLE TLT VARIABLE TLS
 : FREEFILE TLS ! TLT !
   BEGIN TLT @ WHILE
@@ -351,15 +371,13 @@ VARIABLE TLT VARIABLE TLS
 \ place.  Locked files are refused, which is what the lock is for.
 : DEL FPICK 0= IF EXIT THEN
   FA @ C@ 128 AND IF ." FILE IS LOCKED" CR EXIT THEN
-  17 0 VTOCBUF RD 0= IF DISKERR EXIT THEN
+  STARTMAP
   FSEC SECBUF RD 0= IF DISKERR EXIT THEN
-  FENTRY
+  JOLD FENTRY
   DUP C@ OVER 1+ C@ FREEFILE
   DUP C@ OVER 32 + C!
   255 SWAP C!
-  FSEC SECBUF WR 0= IF DISKERR EXIT THEN
-  17 0 VTOCBUF WR 0= IF DISKERR EXIT THEN
-  CATLOAD FREE NFREE ! ;
+  FSEC NIP -1 COMMIT ;
 
 \ Rename: names are stored high-bit set and space padded to 30 characters.
 VARIABLE NADR VARIABLE NLEN VARIABLE NDST
@@ -377,9 +395,8 @@ VARIABLE NADR VARIABLE NLEN VARIABLE NDST
 \ --- writing files --------------------------------------------------------
 \ Creating a DOS file is four things at once: sectors marked used in the
 \ VTOC, a track/sector list naming them, the data itself, and a catalog entry
-\ pointing at the list.  Nothing is written until all four are ready except
-\ the data sectors, which are harmless on their own -- an interrupted save
-\ leaks sectors rather than corrupting the catalog.
+\ pointing at the list. Data and list sectors go first. COMMIT records
+\ both maps before publishing the file in the catalog.
 
 \ Skip the boot tracks even on a disk with a damaged bitmap.
 VARIABLE ALT VARIABLE ALS VARIABLE NEXTT  3 NEXTT !
@@ -403,9 +420,9 @@ VARIABLE ALT VARIABLE ALS VARIABLE NEXTT  3 NEXTT !
 : NEEDSEC ALLOC OVER 0< IF FULL THEN ;
 : MUSTWR WR 0= IF DISKERR ABORT THEN ;
 VARIABLE TT VARIABLE TS VARIABLE TN VARIABLE WCNT
-VARIABLE FTT VARIABLE FTS
 : TSCLR TSBUF 256 0 FILL 0 TN ! ;
-: TSFLUSH TT @ TS @ TSBUF MUSTWR ;
+: TSFLUSH TT @ TS @ 2DUP TSBUF MUSTWR SECBUF RD IF
+    TSBUF SECBUF VERIFIED IF EXIT THEN THEN DISKERR ABORT ;
 : TSPUT ( t s -- ) TSBUF 12 + TN @ 2* + TUCK 1+ C! C! 1 TN +! ;
 : NEWTS NEEDSEC
   TT @ 0< 0= IF
@@ -419,20 +436,20 @@ VARIABLE FTT VARIABLE FTS
 \ A binary file carries DOS's four-byte header -- load address then length --
 \ so the first sector is that plus 252 bytes of data and the rest are plain.
 CREATE WHDR 4 ALLOT
-CREATE WNAME 30 ALLOT
-VARIABLE WA VARIABLE WL VARIABLE WLT VARIABLE WI
-VARIABLE WT VARIABLE WHDRN VARIABLE WNL VARIABLE WNA
+VARIABLE WA VARIABLE WL VARIABLE WI
+VARIABLE WHDRN
+: WLT WL @ WHDRN @ + ;
 : WFILL
   SECBUF 256 0 FILL
   WI @ 0= WHDRN @ 0<> AND IF
     WHDR SECBUF WHDRN @ MOVE
     WA @ SECBUF WHDRN @ + 256 WHDRN @ - WL @ MIN MOVE
   ELSE
-    WA @ WI @ + WHDRN @ - SECBUF WLT @ WI @ - 256 MIN MOVE
+    WA @ WI @ + WHDRN @ - SECBUF WLT WI @ - 256 MIN MOVE
   THEN ;
 : WDATA
   0 WI !
-  BEGIN WI @ WLT @ U< WHILE
+  BEGIN WI @ WLT U< WHILE
     TN @ 122 = IF NEWTS THEN
     NEEDSEC
     2DUP TSPUT
@@ -445,14 +462,12 @@ VARIABLE WT VARIABLE WHDRN VARIABLE WNL VARIABLE WNA
 \ A catalog entry is free when its first byte is zero (never used) or $FF
 \ (deleted).  The sector it lives in stays in SECBUF so the entry can be
 \ filled in and written straight back.
-VARIABLE CATE VARIABLE FT2 VARIABLE FS2
+VARIABLE CATE
 : FINDENT
   0 CATE ! 0 CSEEN !
-  17 0 SECBUF RD 0= IF DISKERR 0 EXIT THEN
-  SECBUF 1+ C@ CTRK ! SECBUF 2 + C@ CSEC !
+  VTOCBUF 1+ C@ CTRK ! VTOCBUF 2 + C@ CSEC !
   BEGIN CTRK @ WHILE
     CATLINK 0= IF 0 EXIT THEN
-    CTRK @ FT2 ! CSEC @ FS2 !
     CTRK @ CSEC @ SECBUF RD 0= IF DISKERR 0 CTRK ! 0 CATE ! ELSE
     7 0 DO
       CATE @ 0= IF
@@ -464,37 +479,33 @@ VARIABLE CATE VARIABLE FT2 VARIABLE FS2
     THEN
   REPEAT
   CATE @ 0<> ;
-: PUTENT
-  FTT @ CATE @ C!  FTS @ CATE @ 1+ C!
-  WT @ CATE @ 2 + C!
+: PUTENT JOLD
+  TLT @ CATE @ C!  TLS @ CATE @ 1+ C!
+  WHDRN @ CATE @ 2 + C!
   30 0 DO 160 CATE @ 3 + I + C! LOOP
-  WNL @ 0 DO WNAME I + C@ 128 OR CATE @ 3 + I + C! LOOP
+  NLEN @ 0 DO NADR @ I + C@ 128 OR CATE @ 3 + I + C! LOOP
   WCNT @ 255 AND CATE @ 33 + C!
   WCNT @ 8 RSHIFT CATE @ 34 + C!
-  FT2 @ FS2 @ SECBUF MUSTWR ;
+  CSEC @ 0 COMMIT ;
 
 : WRITEF ( addr len -- )
   WL ! WA !
-  WL @ WHDRN @ + WLT !
-  ." NAME? " ASKLN WNL ! WNA !
-  WNL @ 0= IF EXIT THEN
-  WL @ 32764 U< 0= NFILE @ 60 < 0= OR IF FULL THEN
+  ." NAME? " ASKLN NLEN ! NADR !
+  NLEN @ 0= IF EXIT THEN
+  WL @ 32764 U< 0= IF FULL THEN
   WA @ $C000 U< 0= WL @ $C000 WA @ - U> OR IF BADLINK ABORT THEN
-  WNL @ 30 > IF 30 WNL ! THEN
-  WNA @ WNAME WNL @ MOVE
-  17 0 VTOCBUF RD 0= IF DISKERR EXIT THEN
+  NLEN @ 30 > IF 30 NLEN ! THEN
+  STARTMAP NFILE @ 60 < 0= IF FULL THEN
   0 WCNT ! -1 TT ! -1 TS !
   NEWTS
-  TT @ FTT ! TS @ FTS !
+  TT @ TLT ! TS @ TLS !
   WDATA
   TSFLUSH
   FINDENT 0= IF ." CATALOG FULL" CR EXIT THEN
-  17 0 VTOCBUF MUSTWR
-  PUTENT
-  CATLOAD FREE NFREE ! ;
+  PUTENT ;
 
-: SAVE ( addr len -- ) 0 WT ! 0 WHDRN ! WRITEF ;
-: BSAVE ( addr len -- ) 4 WT ! 4 WHDRN !
+: SAVE ( addr len -- ) 0 WHDRN ! WRITEF ;
+: BSAVE ( addr len -- ) 4 WHDRN !
   OVER WHDR ! DUP WHDR 2 + ! WRITEF ;
 
 \ The graphics screen is half in each bank, so saving one is two saves with
@@ -605,7 +616,6 @@ VARIABLE DGA VARIABLE DGN VARIABLE DGC VARIABLE DGE
 \ its boot sector, its kernel and its own source.  INIT on the disk you
 \ booted from will therefore leave the machine bootable and lose only the
 \ files.
-VARIABLE IVT
 : IBITS ( track -- )               \ mark one track free in VTOCBUF
   4 * 56 + VTOCBUF + DUP 255 SWAP C! 1+ 255 SWAP C! ;
 : IUSED ( track -- )
@@ -622,7 +632,7 @@ VARIABLE IVT
   \ Track zero marks an unused pair even on a non-bootable disk.
   35 FIRSTTRACK DO I IBITS LOOP
   17 IUSED
-  17 0 VTOCBUF WR 0= IF DISKERR EXIT THEN
+  VWRITE 0= IF DISKERR EXIT THEN
   15 0 DO
     SECBUF 256 0 FILL
     15 I - 1- ?DUP IF                   \ the next catalog sector, 14..0
@@ -630,7 +640,7 @@ VARIABLE IVT
     THEN
     17 15 I - SECBUF WR 0= IF DISKERR EXIT THEN
   LOOP
-  CATLOAD FREE NFREE ! ;
+  CATLOAD ;
 
 \ LOAD shares FOPEN's sector iterator. Reserve a terminator inside the
 \ graphics page even when the last source sector is entirely full.
@@ -695,7 +705,7 @@ VARIABLE NF2NO                          \ drive 2 already failed to answer
     NFILE @ 0= IF -1 NF2NO ! THEN
     PAD NFL @ 4 + FINDF THEN
   DUP 0< IF DROP 0 ELSE LOAD -1 THEN
-  NFD @ SEL CATLOAD FREE NFREE ! ;
+  NFD @ SEL CATLOAD ;
 
 \ Read the DOS header before touching the destination. Only payload
 \ bytes are copied, never the header or padding of the last sector.
@@ -863,7 +873,7 @@ $2000 CONSTANT PICLEN                   \ one bank's worth
   DRV @ >R
   R@ 1 <> IF 1 SEL CATLOAD THEN
   FINDF DUP 0< IF DROP ." NOT ON THE SYSTEM DISK" CR ELSE LOAD THEN
-  R> DUP 1 <> IF SEL CATLOAD FREE NFREE ! ELSE DROP THEN ;
+  R> DUP 1 <> IF SEL CATLOAD ELSE DROP THEN ;
 
 \ --- help -------------------------------------------------------------------
 \ HELP alone prints the summary below.  HELP NAME looks NAME up in the
@@ -876,7 +886,7 @@ VARIABLE HWA VARIABLE HWL VARIABLE HON VARIABLE HHIT
 \ make unnecessary.
 VARIABLE HDRV
 : HRESTORE ( -- )
-  HDRV @ 1 <> IF HDRV @ SEL CATLOAD FREE NFREE ! THEN ;
+  HDRV @ 1 <> IF HDRV @ SEL CATLOAD THEN ;
 : HTOK? ( addr len -- f )               \ line's first token = the word?
   DUP HWL @ < IF 2DROP 0 EXIT THEN
   OVER HWL @ + C@ 32 <> OVER HWL @ <> AND IF 2DROP 0 EXIT THEN
@@ -920,9 +930,9 @@ VARIABLE HDRV
   ." 6502 DIRECT-THREADED FORTH   APPLE //e  "
   $1EAD C@ 64 * 64 + 0 <# #S #> TYPE ." K  80 COLUMNS" CR
   ." (C) 2026 KEITH ADLER" CR CR
-  CATLOAD FREE NFREE !
+  CATLOAD
   NFILE @ . ." FILES, " NFREE @ . ." SECTORS FREE." CR
   ." PROGRAMS: MENU OR 2 DRIVE CAT.  UP: RECALL  ESC: CLEAR." CR
   ." TYPE HELP FOR A SUMMARY, OR HELP HGR FOR ONE WORD." CR ;
-: NFON ['] AUTOLOAD 'NF ! ;  NFON
+' AUTOLOAD 'NF !
 GREET

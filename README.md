@@ -620,10 +620,38 @@ it twice puts the screen back.
 sectors, with at least one list even for empty text. A binary file adds
 a four-byte DOS header. The in-memory catalog holds 60 files.
 
-The OS writes data and sector lists first, commits the free-space bitmap
-(VTOC), then publishes the catalog entry. Running out of room leaves
-the catalog and on-disk bitmap unchanged. A failure between the last two
-writes can leave allocated sectors with no file pointing to them.
+### Recovering interrupted saves and deletes
+
+`SAVE`, `BSAVE` and `DEL` keep a recovery record in the volume table
+of contents (VTOC). No extra disk sector is needed. If a write fails,
+check `CAT` before retrying. A drive can report a failure even when the
+catalog write succeeded. `NO CHANGE` means the catalog still has its old
+file count. If the disk was unavailable, reselect it with `1 DRIVE` or
+`2 DRIVE` once it is readable. The OS also checks for pending work at boot.
+
+1. A save writes the data and reads each sector list back for comparison.
+   A delete walks the lists and computes the proposed free space in RAM.
+2. The OS records both allocation maps and checksums of the old and new
+   catalog sector. It keeps the affected sectors allocated, then reads
+   back the whole VTOC before writing the catalog.
+3. The catalog on disk decides the outcome. If the old sector matches,
+   the OS restores the old map. If the new sector matches, it uses the
+   new map. It writes and verifies the chosen map and clears the record
+   in the same sector write. Recovery can repeat after another interruption.
+
+If the record fails its checksum or neither catalog version matches,
+the OS withholds the catalog and sets `NFREE` to -1. Preserve a copy of
+the disk before attempting repairs. Avoid `INIT`, which creates a new
+filesystem. Let this OS finish recovery before editing the disk in DOS.
+
+On a 35-track, 16-sector disk, the extra map occupies the two reserved
+bytes in each four-byte VTOC bitmap row. Bytes `$C4–$CF` hold the `2EJ1`
+tag, catalog sector, delete flag and three little-endian CRC-16 values
+(old catalog, new catalog, VTOC excluding its CRC). Clean disks have
+zeroes in these reserved locations. The OS refuses to overwrite other
+uses of those bytes. This protocol assumes readable sector writes.
+It cannot reconstruct physically damaged data, detect every silent
+payload error, or identify sectors lost before the record existed.
 
 `n addr BLOAD` copies just the declared binary payload. It returns the
 length, or zero on failure. A range ending exactly at `$C000` fits. A
@@ -929,7 +957,7 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # all 160 console cases, serially
+make test                # all 172 console cases, serially
 make test T="-j 4"       # four emulators, separate scratch disks and configs
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
@@ -940,17 +968,24 @@ To repeat the storage and memory stress tests, run
 ```bash
 make test T="-j 4 sweep-00 sweep-07 sweep-14 sweep-21 sweep-28"
 make test T="-j 4 sector-guards cache-write catalog-cycle list-cycle full-disk multi-list binary-edges load-boundary source-line dictionary-edges"
-make test T="-j 2 write-faults catalog-limit"
+make test T="-j 4 write-faults write-faults-late delete-faults delete-faults-late"
+make test T="-j 4 persistent-faults dropped-faults multi-list-faults catalog-limit"
+make test T="-j 4 reboot-save-before reboot-save-after reboot-delete-before reboot-delete-after"
+make test T="-j 2 reboot-bad-map reboot-bad-catalog"
 ```
 
 The five sweeps overwrite **private copies** of drive 2. Together they
 write all 560 sectors, read back in reverse order and check 143,360 bytes.
 After each emulator exits, Python compares the saved image against the
 expected DOS sector order and checks that the other tracks stayed intact.
-The other cases exercise corrupt links, cache invalidation, an exact-fit
-save and a failed save, a second sector list, and memory limits. The last
-pair injects a failure at each of four writes and checks that deleting a
-file from a full catalog makes room for a new one.
+The RAM disk cases fail writes before and after the bank transfer, drop
+metadata writes while reporting success, interrupt a 123-sector file and
+hold the drive offline through multiple retries. They check a neighboring
+file and compare the free count after recovery. The reboot cases start
+from a real floppy save, construct the possible interrupted images, then
+boot each image twice in new MAME processes. The harness compares all
+143,360 bytes after each boot, including the damaged images that must
+remain untouched.
 
 The suite runs **headless** (`-video none -sound none`). It reads memory
 rather than the screen, so a window would only steal focus once per test.
@@ -967,9 +1002,8 @@ Things worth knowing about the harness:
 
 - **`natkeyboard:post` types over many frames.** Guessing how long put every
   assertion a line behind; `natkeyboard.is_posting` says when it is done.
-- **Readiness waits for a variable, not a frame count.** `NFREE` is filled by
-  the greeting, so a non-zero `NFREE` means the console is up — and growing
-  the image no longer moves the finish line.
+- **The harness waits for the keyboard prompt.** The boot catalog can be
+  empty, full or unavailable. `NFREE` alone cannot signal readiness.
 - **An ioport field does not stay written.** Anything driving the game port
   has to reassert it every frame, or an input lands or is missed depending on
   which frame it fell on.

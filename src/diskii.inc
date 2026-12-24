@@ -280,3 +280,185 @@ TCached:
         NEXT
 
 ; ---------------------------------------------------------------------------
+; DOS 3.3, 35 tracks of 16 sectors. $0900 = VTOCBUF, $0800 = SECBUF.
+; The first two bytes of each four-byte row hold the active free bits.
+VMap    = $0938
+JTag    = $09C4                 ; first byte after the 35 rows
+JSec    = JTag+4
+JDel    = JTag+5
+JBefore = JTag+6
+JAfter  = JTag+8
+JCheck  = JTag+10
+
+; CRC-16/CCITT over Y's page (skip the journal CRC itself on page 9).
+; UTMP is the pointer, TMP2 the running CRC. Preserve the Forth stack.
+JCRC:   sty     UTMP+1
+        ldy     #0
+        sty     UTMP
+        dey
+        sty     TMP2
+        sty     TMP2+1
+        iny
+@byte:  lda     (UTMP),y
+        eor     TMP2+1
+        sta     TMP2+1
+        lda     #8
+        sta     YSAV
+@bit:   asl     TMP2
+        rol     TMP2+1
+        bcc     :+
+        lda     TMP2
+        eor     #$21
+        sta     TMP2
+        lda     TMP2+1
+        eor     #$10
+        sta     TMP2+1
+:       dec     YSAV
+        bne     @bit
+        iny
+        beq     @done
+        cpy     #<JCheck
+        bne     @byte
+        lda     UTMP+1
+        cmp     #9
+        bne     @byte
+        iny
+        iny
+        bne     @byte
+@done:  lda     TMP2
+        ldy     TMP2+1
+        rts
+
+JMagic: .byte "2EJ1"
+JSwap:  ldy     #0
+@row:   lda     VMap,y
+        pha
+        lda     VMap+2,y
+        sta     VMap,y
+        pla
+        sta     VMap+2,y
+        iny
+        tya
+        and     #3
+        cmp     #2
+        bne     @row
+        iny
+        iny
+        cpy     #140
+        bne     @row
+        rts
+
+; JSTATE returns 0 (clean), a catalog sector (pending), or -1 (damaged).
+        prim    "JSTATE", W_JSTATE, 0
+        ldy     #11
+        lda     #0
+@empty: ora     JTag,y
+        dey
+        bpl     @empty
+        cmp     #0
+        beq     @clean
+        ldy     #3
+@tag:   lda     JTag,y
+        cmp     JMagic,y
+        bne     JMinusOne
+        dey
+        bpl     @tag
+        ldy     #9
+        jsr     JCRC
+        cmp     JCheck
+        bne     JMinusOne
+        cpy     JCheck+1
+        bne     JMinusOne
+        lda     JSec
+        beq     JMinusOne
+        cmp     #16
+        bcs     JMinusOne
+@clean: ldy     #0
+        beq     JPush
+JMinusOne:   lda     #$FF
+        tay
+JPush:  dex
+        dex
+        sta     0,x
+        sty     1,x
+        NEXT
+
+JFalse: lda     #0
+        tay
+        beq     JPush
+
+        prim    "JOLD", W_JOLD, 0
+        ldy     #8
+        jsr     JCRC
+        sta     JBefore
+        sty     JBefore+1
+        NEXT
+
+; (catalog-sector deleting -- ok). Keep the more conservative allocation
+; active until the catalog is durable: new for saves, old for deletes.
+        prim    "JARM", W_JARM, 0
+        lda     2,x
+        sta     JSec
+        lda     0,x
+        sta     JDel
+        inx
+        inx
+        inx
+        inx
+        cmp     #0
+        beq     :+
+        jsr     JSwap
+:       ldy     #8
+        jsr     JCRC
+        sta     JAfter
+        sty     JAfter+1
+        cmp     JBefore
+        bne     :+
+        cpy     JBefore+1
+        beq     JFalse                 ; ambiguous, do not start
+:       ldy     #3
+@tag:   lda     JMagic,y
+        sta     JTag,y
+        dey
+        bpl     @tag
+        ldy     #9
+        jsr     JCRC
+        sta     JCheck
+        sty     JCheck+1
+        jmp     JMinusOne
+
+; Resolve only a validated record against a freshly read catalog sector.
+; The caller persists both the chosen map and the cleared tag in one write.
+        prim    "JRESOLVE", W_JRESOLVE, 0
+        ldy     #8
+        jsr     JCRC
+        cmp     JBefore
+        bne     @after
+        cpy     JBefore+1
+        bne     @after
+        lda     JDel
+        beq     @swap
+        bne     @clear
+@after: cmp     JAfter
+        bne     @bad
+        cpy     JAfter+1
+        bne     @bad
+        lda     JDel
+        beq     @clear
+@swap:  jsr     JSwap
+@clear: lda     #0
+        ldy     #11
+@tag:   sta     JTag,y
+        dey
+        bpl     @tag
+        iny
+@row:   sta     VMap+2,y
+        sta     VMap+3,y
+        iny
+        iny
+        iny
+        iny
+        cpy     #140
+        bne     @row
+        jmp     JMinusOne
+@bad:   jmp     JFalse

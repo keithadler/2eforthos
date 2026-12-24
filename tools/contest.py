@@ -20,6 +20,7 @@ full run.  To regenerate one:
 """
 
 import argparse
+import binascii
 from concurrent.futures import ThreadPoolExecutor
 import os
 import pathlib
@@ -3862,34 +3863,214 @@ for first_track in range(0, 35, 7):
     TESTS[f"sweep-{first_track:02d}"] = sector_sweep(first_track)
 
 
-# Interrupt a one-sector save at each write in turn. The last failure
-# leaves two sectors reserved, but no catalog entry pointing to free space.
-TESTS["write-faults"] = """
+# Intercept the RAM disk vector before or after a real bank transfer.
+# HIT proves that each targeted write actually happened. The sentinel
+# must still load even when the failed operation shares its catalog sector.
+FAULT_SETUP = """
     type RAMDISK
     wait 4800
     type 3 DRIVE
     wait 2400
-    type VARIABLE CUT
-    type : FAULT -1 CUT +! CUT @ IF AWR ELSE 2DROP DROP 0 THEN ;
-    type ' FAULT 'AWR !
-""" + "".join(f"""
-    type {cut} CUT ! S" 123" SAVE
-    type CUT{cut}
-    wait 900
-    type CATLOAD FREE CUT @
-    wait 300
-    filesabs 0
-    stack 0 {528 if cut < 4 else 526}
-    clear
-""" for cut in range(1, 5)) + """
-    type ' AWR 'AWR ! S" 456" SAVE
-    type GOOD
+    type VARIABLE CUT VARIABLE AFTER VARIABLE HIT
+    type : FAULT HIT @ IF AWR EXIT THEN -1 CUT +! CUT @ IF AWR EXIT THEN
+    type AFTER @ IF AWR DROP ELSE 2DROP DROP THEN -1 HIT ! 0 ;
+    type S" 456" SAVE
+    type KEEP
     wait 900
     filesabs 1
+"""
+
+
+def fault_cases(after, deleting):
+    script = FAULT_SETUP + f"    type {int(after)} AFTER !\n"
+    for cut in range(1, 4 if deleting else 6):
+        if deleting:
+            script += """
+    type S" 123" SAVE
+    type TEST
+    wait 900
+    filesabs 2
+"""
+        operation = '1 DEL' if deleting else 'S" 123" SAVE\n    type TEST'
+        published = cut > (2 if deleting else 4) or (after and cut == (2 if deleting else 4))
+        present = published != deleting
+        script += f"""
+    type {cut} CUT ! 0 HIT ! ' FAULT 'AWR !
+    type {operation}
+    wait 1000
+    type ' AWR 'AWR ! NFREE @ HIT @
+    stack -1 {524 if present else 526}
+    filesabs {2 if present else 1}
+    clear
+    type CATLOAD FREE JSTATE
+    wait 300
+    stack 0 {524 if present else 526}
+    clear
     type 0 LOAD
-    wait 600
+    wait 300
+    stack 456
+    clear
+"""
+        if present:
+            script += """
+    type 1 LOAD
+    wait 300
+    stack 123
+    clear
+    type 1 DEL
+    wait 900
+"""
+        script += """
+    filesabs 1
+    type FREE
+    stack 526
+    clear
+"""
+    return script
+
+
+for deleting in (False, True):
+    for after in (False, True):
+        action = "delete" if deleting else "write"
+        suffix = "-late" if after else ""
+        TESTS[f"{action}-faults{suffix}"] = fault_cases(after, deleting)
+
+
+# A controller can acknowledge a write that never landed. Never publish
+# against a missing allocation map, or trust a dropped cleanup write.
+TESTS["dropped-faults"] = FAULT_SETUP + """
+    type : LOST HIT @ IF AWR EXIT THEN -1 CUT +! CUT @ IF AWR EXIT THEN
+    type 2DROP DROP -1 HIT ! -1 ;
+    type 2 CUT ! ' LOST 'AWR ! S" 123" SAVE
+    type LOSTLIST
+    wait 1200
+    check HIT -1
+    filesabs 1
+    check NFREE 526
+    type 3 CUT ! 0 HIT ! S" 123" SAVE
+    type LOSTMAP
+    wait 1200
+    check HIT -1
+    filesabs 1
+    check NFREE 526
+    type 4 CUT ! 0 HIT ! S" 123" SAVE
+    type LOSTCAT
+    wait 1200
+    check HIT -1
+    filesabs 1
+    check NFREE 526
+    type 5 CUT ! 0 HIT ! S" 123" SAVE
+    type RETRY
+    wait 1200
+    check HIT -1
+    filesabs 2
+    type FREE JSTATE
+    stack 0 524
+    clear
+    type 1 CUT ! 0 HIT ! 1 DEL
+    wait 1200
+    check HIT -1
+    filesabs 2
+    check NFREE 524
+    type 1 LOAD
+    wait 300
+    stack 123
+    clear
+    type 2 CUT ! 0 HIT ! 1 DEL
+    wait 1200
+    check HIT -1
+    filesabs 2
+    check NFREE 524
+    type 3 CUT ! 0 HIT ! 1 DEL
+    wait 1200
+    check HIT -1
+    filesabs 1
+    type FREE JSTATE
+    stack 0 526
+    clear
+    type 0 LOAD
+    wait 300
     stack 456
 """
+
+
+# Keep failing across retries, then lose reads as well. Until storage
+# returns, a second save must not consume or overwrite the pending map.
+TESTS["persistent-faults"] = FAULT_SETUP + """
+    type : OFFLINE 2DROP DROP 0 ;
+    type : STUCK HIT @ IF OFFLINE ELSE FAULT THEN ;
+    type 4 CUT ! ' STUCK 'AWR ! S" 123" SAVE
+    type LOST
+    wait 1500
+    check HIT -1
+    check NFREE -1
+    filesabs 0
+    type 17 0 VTOCBUF ARD DROP JSTATE
+    stack 15
+    clear
+    type S" 999" SAVE
+    type BLOCKED
+    wait 900
+    check NFREE -1
+    type ' OFFLINE 'ARD ! ' AWR 'AWR ! CATLOAD
+    wait 600
+    filesabs 0
+    check NFREE -1
+    type ' ARD 'ARD ! CATLOAD
+    wait 900
+    filesabs 1
+    type FREE JSTATE
+    stack 0 526
+    clear
+    type S" 123" SAVE
+    type REUSED
+    wait 1200
+    filesabs 2
+    type 0 LOAD
+    wait 300
+    stack 456
+    clear
+    type 1 LOAD
+    wait 300
+    stack 123
+"""
+
+# Cross the 122-sector list boundary. Stop before publication, then
+# simulate a lost acknowledgment at the same point on the next try.
+TESTS["multi-list-faults"] = FAULT_SETUP + """
+    type 127 CUT ! ' FAULT 'AWR ! $2000 31233 BSAVE
+    type BIG
+    wait 9000
+    check HIT -1
+    filesabs 1
+    type FREE JSTATE
+    stack 0 526
+    clear
+    type 127 CUT ! -1 AFTER ! 0 HIT ! $2000 31233 BSAVE
+    type BIG
+    wait 9000
+    check HIT -1
+    filesabs 2
+    type FREE JSTATE
+    stack 0 401
+    clear
+    type : WALK 0 BEGIN FONEXT WHILE 1+ REPEAT ;
+    type 1 FOPEN DROP WALK FCLOSE
+    wait 6000
+    stack 123
+    clear
+    type 2 CUT ! 0 HIT ! 1 DEL
+    wait 3000
+    check HIT -1
+    filesabs 1
+    type FREE JSTATE
+    stack 0 526
+    clear
+    type 0 LOAD
+    wait 300
+    stack 456
+"""
+
 
 TESTS["catalog-limit"] = """
     type RAMDISK
@@ -3919,6 +4100,96 @@ TESTS["catalog-limit"] = """
 """
 
 
+# A real floppy save, followed by fresh MAME processes with the two
+# possible catalog states at power loss. Build the record independently
+# from the pre/post disk images so boot cannot rely on surviving RAM.
+COLD_CASES = ("save-before", "save-after", "delete-before", "delete-after",
+              "bad-map", "bad-catalog")
+for stage in COLD_CASES:
+    TESTS["reboot-" + stage] = """
+    type S" 321" SAVE
+    type RESUME
+    wait 1800
+    files 1
+"""
+
+
+def reboot_check(stage, work, shots, original):
+    disk = work / "forth.dsk"
+    saved = disk.read_bytes()
+    vt = 17 * 4096
+    before_map = original[vt:vt + 256]
+    allocated = saved[vt:vt + 256]
+    changed = [s for s in range(1, 16) if
+               original[vt+s*256:vt+(s+1)*256] != saved[vt+s*256:vt+(s+1)*256]]
+    if len(changed) != 1 or allocated == before_map:
+        print("  FAIL expected one changed catalog sector and a new bitmap")
+        return 0, 1
+    sector = changed[0]
+    start = vt + sector * 256
+    live = saved[start:start + 256]
+    empty = bytearray(original[start:start + 256])
+    deleting = stage.startswith("delete")
+    if deleting:
+        slot = next(i for i in range(11, 256, 35) if live[i] != empty[i])
+        empty[:] = live
+        empty[slot + 32], empty[slot] = live[slot], 255
+    old, new = (live, empty) if deleting else (empty, live)
+    present = deleting != stage.endswith("after")
+    expected = bytearray(saved)
+    expected[start:start + 256] = live if present else empty
+    expected[vt:vt + 256] = allocated if present else before_map
+
+    def crc(data):
+        return binascii.crc_hqx(data, 0xffff).to_bytes(2, "little")
+
+    pending = bytearray(allocated)
+    for i in range(56, 196, 4):
+        pending[i+2:i+4] = before_map[i:i+2]
+    pending[196:206] = b"2EJ1" + bytes([sector, 255 if deleting else 0]) + crc(old) + crc(new)
+    pending[206:208] = crc(pending[:206] + pending[208:])
+    interrupted = expected.copy()
+    interrupted[vt:vt + 256] = pending
+    if stage.startswith("bad-"):
+        interrupted[vt + 56 if stage == "bad-map" else start + 10] ^= 1
+        expected = interrupted
+        check = """
+        filesabs 0
+        check NFREE -1
+        type S" 123" SAVE
+        type BLOCKED
+        wait 1200
+        filesabs 0
+        """
+    else:
+        free = sum(b.bit_count() for b in expected[vt+56:vt+196])
+        check = f"""
+        filesabs {14 if present else 13}
+        check NFREE {free}
+        type FREE JSTATE
+        stack 0 {free}
+        clear
+        type S" RESUME" FINDF
+        stack {13 if present else -1}
+        """
+        if present:
+            check += "    type LOAD\n    wait 900\n    stack 321\n"
+    disk.write_bytes(interrupted)
+    total = 0
+    for boot in (1, 2):
+        passed, failed = run_machine(f"{stage} boot {boot}", check, work, shots)
+        total += passed
+        if disk.read_bytes() != expected:
+            print(f"  FAIL {stage} unexpected disk contents after boot {boot}")
+            failed += 1
+        else:
+            print(f"  PASS {stage} entire disk after boot {boot}")
+            total += 1
+        if failed:
+            return total, failed
+    return total, 0
+
+
 def run(name, script, keep_shots=False):
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
         work = pathlib.Path(tmp)
@@ -3934,6 +4205,9 @@ def run(name, script, keep_shots=False):
         if keep_shots or name.startswith("shot-"):
             shots = ROOT / "shots"
         passed, failed = run_machine(name, script, work, shots)
+        if name.startswith("reboot-") and not failed:
+            p, f = reboot_check(name[7:], work, shots, (ROOT / "build/forth.dsk").read_bytes())
+            return passed + p, failed + f
         if name.startswith("sweep-") and not failed:
             # Check the flushed DOS-order image independently. Matching
             # mistakes in DWRITE and DREAD could pass an in-guest round trip.
@@ -3996,8 +4270,8 @@ def run_machine(name, script, work, shots):
         # scales it up.
         *(["-snapsize", os.environ["SNAPSIZE"], "-snapview", "internal"]
           if os.environ.get("SNAPSIZE") else []),
-        # Filling the catalog takes 61 interactive saves and catalog scans.
-        "-nothrottle", "-seconds_to_run", "1200" if name == "catalog-limit" else "480",
+        # Fault matrices and the 61-save catalog test need several mounts.
+        "-nothrottle", "-seconds_to_run", "1200" if name == "catalog-limit" or "-faults" in name else "480",
         "-autoboot_delay", "0",
         "-autoboot_script", str(ROOT / "tools" / "contest.lua"),
         "-snapshot_directory", str(shots),
