@@ -1498,6 +1498,47 @@ TESTS = {
     stack 69 4 1
 """,
 
+# Releasing a drag commits the block. A fast eraser stroke should clear
+# the middle of its path, even when there was no sample at that point.
+"studio-drag": f"""
+    wait 300
+    type 2 DRIVE DESK
+    wait 3900
+    {stroke((148, 96))}
+    wait 6500
+    {stroke((41, 102))}
+    {stroke((170, 61), (337, 125))}
+    point 467 130
+    {stroke((35, 136))}
+    {stroke((150, 90), (370, 90))}
+    wait 300
+    {stroke((245, 5))}
+    wait 300
+    depth 0
+    type ANCH @ 260 94 HPOINT 260 89 HPOINT 260 105 HPOINT 390 110 HPOINT
+    stack -1 0 -1 0 0
+""",
+
+"studio-paper": f"""
+    wait 300
+    type 2 DRIVE DESK
+    wait 3900
+    {stroke((390, 96))}
+    wait 6500
+    {keys('FIELD NOTES')}
+    wait 180
+    {stroke((240, 12))}
+    wait 180
+    {stroke((62, 78))}
+    {keys('The lake at sunrise.')}
+    wait 180
+    {stroke((506, 12))}
+    wait 300
+    depth 0
+    type WLINES @ WBUF C@ 1 WLINE C@ 3 WLINE C@ 4 WLINE C@
+    stack 20 0 0 34 5
+""",
+
 "studio-paint": """
     wait 300
     type 2 DRIVE DESK
@@ -2493,44 +2534,58 @@ TESTS = {
 
 "shot-paint": f"""
     wait 300
-    type PAINT
-    wait 5200
-    type PAINT
-    wait 900
-    {stroke((40, 55))}
-    {stroke((116, 33))}
-    {stroke((504, 162))}
-    {stroke((40, 71))}
-    {stroke((391, 69))}
-    {stroke((411, 69))}
-    {stroke((40, 25))}
-    {stroke((116, 126), (214, 61), (307, 126), (351, 92), (434, 126), (504, 126))}
-    {stroke((116, 126), (434, 126))}
-    {stroke((172, 89), (205, 83), (224, 92), (243, 81))}
-    {stroke((312, 121), (347, 106), (355, 109), (375, 102))}
-    {stroke((40, 89))}
-    {stroke((214, 112))}
-    wait 360
-    {stroke((195, 187))}
-    {stroke((40, 102))}
-    {stroke((118, 130))}
-    {stroke((501, 133))}
-    {stroke((144, 141))}
-    {stroke((310, 143))}
-    {stroke((320, 141))}
-    {stroke((459, 143))}
-    {stroke((221, 149))}
-    {stroke((391, 151))}
-    {stroke((146, 188))}
-    {stroke((40, 26))}
-    {stroke((280, 61), (289, 58), (298, 62), (308, 57), (318, 59))}
-    {stroke((304, 73), (312, 70), (320, 73), (326, 69), (333, 70))}
-    point 458 60
-    wait 240
+    type 2 DRIVE DESK
+    wait 3900
+    point 148 96
     shot
-    key 81
-    wait 180
+    press
+    release
+    wait 6600
+    {stroke((34, 56))}
+    point 120 31
+    press
+    point 501 159
+    shot
+    release
+    point 463 46
+    wait 120
+    shot
+    {stroke((34, 24))}
+    {stroke((223, 113), (256, 132), (368, 132), (405, 113), (223, 113))}
+    {stroke((308, 113), (308, 49), (241, 103), (308, 103))}
+    {stroke((320, 59), (376, 103), (320, 103), (320, 59))}
+    point 333 67
+    wait 120
+    shot
+    {stroke((34, 88))}
+    {stroke((293, 121))}
+    wait 300
+    {stroke((339, 92))}
+    wait 300
+    {stroke((34, 72))}
+    {stroke((419, 64), (445, 64))}
+    point 470 61
+    wait 120
+    shot
+    {stroke((196, 187))}
+    {stroke((34, 104))}
+    {stroke((141, 136), (479, 139))}
+    {stroke((188, 146), (396, 148))}
+    point 411 148
+    wait 120
+    shot
+    {stroke((34, 24))}
+    {stroke((149, 187))}
+    {stroke((161, 68), (176, 64), (189, 69), (201, 63), (214, 66))}
+    {stroke((180, 82), (190, 79), (201, 82), (209, 78), (216, 80))}
+    point 455 89
+    wait 120
+    shot
+    {stroke((245, 5))}
+    wait 300
     depth 0
+    type ANCH @
+    stack 0
 """,
 
 "shot-ledger": """
@@ -2556,28 +2611,53 @@ TESTS = {
 # console session a person could have typed.
 "shot-write": f"""
     wait 300
-    type WRITE
-    wait 6500
-    type WRITE
-    wait 800
-    {keys('ORBIT RESCUE')}
-    wait 100
-    {stroke((240, 12))}
-    wait 240
-    {keys(chr(13) * 2 + 'FLIGHT LOG    /    SECTOR 03' + chr(13) * 2)}
-    wait 100
-    {keys('The last pod drifted over the city just before sunrise. We crossed the upper lane, missed a mine and brought everyone home.')}
-    wait 100
-    {keys(chr(13) * 2 + 'PODS RECOVERED    12' + chr(13) + 'HULL DAMAGE        0' + chr(13) * 2)}
-    wait 100
-    {keys('Next flight at dusk.')}
-    wait 100
-    point 365 132
-    wait 180
+    type 2 DRIVE DESK
+    wait 3900
+    point 389 96
     shot
-    key 27
+    press
+    release
+    wait 6600
+    {keys('LOGBOOK   /   LAKE WIND')}
+    wait 160
+    point 233 12
+    wait 120
+    shot
+    {stroke((233, 12))}
+    point 146 67
+    wait 120
+    shot
+    {stroke((59, 69))}
+    {keys('A bright morning on the lake.')}
+    wait 160
+    point 73 70
+    wait 120
+    shot
+    {stroke((57, 84))}
+    {keys('One boat, two birds and just enough wind.')}
+    wait 160
+    {stroke((100, 12))}
+    point 171 12
+    wait 120
+    shot
+    {stroke((171, 12))}
+    wait 360
+    point 211 100
+    wait 120
+    shot
+    {stroke((30, 12))}
+    wait 360
+    {stroke((58, 109))}
+    {keys('BACK AT THE DOCK   /   08.45')}
+    wait 160
+    point 445 133
+    wait 120
+    shot
+    {stroke((506, 12))}
     wait 300
     depth 0
+    type WLIST
+    screen
 """,
 
 "shot-edit": """
@@ -3545,7 +3625,8 @@ def run(name, script, keep_shots=False):
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
         work = pathlib.Path(tmp)
         for disk in ("forth.dsk", "programs.dsk"):
-            source = "studio.dsk" if disk == "programs.dsk" and name.startswith("studio-") else disk
+            studio = name.startswith("studio-") or name in ("shot-paint", "shot-write")
+            source = "studio.dsk" if disk == "programs.dsk" and studio else disk
             shutil.copyfile(ROOT / "build" / source, work / disk)
         cfg = ROOT / "cfg" / "apple2ee.cfg"
         if cfg.exists():

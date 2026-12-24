@@ -42,6 +42,7 @@ PROGFILES := $(wildcard examples/*.FTH)
 PROGALIAS := VALUE.FTH:DEFER.FTH DOUBLE.FTH:DMAX.FTH COMPARE.FTH:SEARCH.FTH
 PDSK      := build/programs.dsk
 STUDIO    := build/studio.dsk
+STUDIO_WORK ?= artwork/studio-v2.dsk
 # Generated into build/: the font is carved out of the Apple character ROM,
 # and the boot source is src/system.fth converted to a byte table.
 GENERATED := build/font.inc build/srcsecs.inc
@@ -228,10 +229,10 @@ $(STUDIO): examples/PAINT.FTH examples/WRITE.FTH studio/DESK.FTH Makefile | buil
 .PHONY: studio
 studio: monitor | build
 	@mkdir -p artwork
-	@test -e artwork/studio.dsk || cp -n dist/studio.dsk artwork/studio.dsk
-	@cp dist/2eforthos.dsk build/studio-boot.dsk
+	@test -e "$(STUDIO_WORK)" || cp -n dist/studio.dsk "$(STUDIO_WORK)"
+	@cp dist/2eforthos.dsk build/studio-v2-boot.dsk
 	STUDIO_BOOT=1 BOOTSPEED=$(SPEED) BOOTFRAMES=$(BOOTFRAMES) \
-	  mame $(MAME_COMMON) $(MAME_WINDOW) -flop1 build/studio-boot.dsk -flop2 artwork/studio.dsk \
+	  mame $(MAME_COMMON) $(MAME_WINDOW) -flop1 build/studio-v2-boot.dsk -flop2 "$(STUDIO_WORK)" \
 	  -autoboot_delay 0 -autoboot_script tools/fastboot.lua
 
 # Refresh all three committed images.

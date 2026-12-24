@@ -100,19 +100,25 @@ editor replaces the previous editor and any later Forth definitions.
 Save first. With the ordinary Programs disk you can still load either
 editor by typing its name twice, but there is very little space to save.
 
-The Studio launcher keeps your working disk in `artwork/studio.dsk`.
-It starts with 472 free sectors. Back up that file with the emulator
+The Studio launcher keeps your working disk in `artwork/studio-v2.dsk`.
+The applications live on the working disk alongside your files. This
+release uses a new filename so the previous disk stays intact. To reopen
+old work with the previous editors, close MAME and run
+`make studio STUDIO_WORK=artwork/studio.dsk` if that disk exists.
+
+The new disk starts with 469 free sectors. Back up that file with the emulator
 closed. To start a new disk, rename the working copy and launch again.
 The master in `dist/` is for fresh copies. Rebuilding the project and
 running `make clean` leave your working disk alone.
 
 ## PAINT — ForthPaint
 
-![Landscape drawn using the tools](images/app-paint.png)
+![A sailboat drawn with the mouse](images/app-paint.png)
 
 Pick a numbered tool or press 1–8. Drag the pen or eraser. For lines,
-frames and solid blocks, click once to anchor and again to finish. For a
-disc or ring, choose its center and then its edge. Esc cancels a preview.
+frames and solid blocks, drag from one end to the other and release.
+For a disc or ring, drag from the center out. You can also click once
+to anchor and again to finish. Esc cancels a preview.
 Fill flips a connected area between black and white. Click a swatch below
 the canvas for black, two grays or white. E and W select black and white.
 X switches to XOR drawing. Repeat the same mark to undo it in that mode.
@@ -126,9 +132,10 @@ A picture needs 68 sectors. Both halves include the screen layout.
 
 ## WRITE — ForthWrite
 
-![Flight log in ForthWrite](images/app-write.png)
+![A lakeside logbook in ForthWrite](images/app-write.png)
 
-Click to place the insertion point. Return splits the line. Delete
+Click to place the insertion point. Click a blank row below the last line
+to leave the rows between them empty. Return splits the line. Delete
 removes a character or joins the previous line if it fits. Up and down
 arrows change lines. Ctrl-B moves left and right arrow moves right.
 The toolbar operates on the current line. Paste inserts a copy below it.

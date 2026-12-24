@@ -152,18 +152,19 @@ Press P or W to choose from the keyboard.
 ![Studio launcher](docs/images/studio.png)
 
 **ForthPaint** has eight tools, four ink patterns and live shape previews.
-Drag the pen across the canvas or click two corners to frame a drawing.
+Drag from corner to corner and release to draw a frame. Two clicks work too.
 
 ![ForthPaint](docs/images/app-paint.png)
 
 **ForthWrite** lets you click into a sentence to insert text, center a
-heading and cut, copy or paste whole lines. Words wrap as you type.
+heading and cut, copy or paste whole lines. Click an unused row to leave
+blank lines above your next paragraph.
 
 ![ForthWrite](docs/images/app-write.png)
 
 **Save before switching.** The editors share memory. After closing one,
 enter `DESK` at the prompt to pick another. The launcher creates
-`artwork/studio.dsk` on first use and keeps that copy across builds.
+`artwork/studio-v2.dsk` on first use and keeps that copy across builds.
 Back it up with MAME closed. [Controls and reopening files](docs/DEMOS.md#studio).
 
 ### Ledger
@@ -259,7 +260,7 @@ to the Programs disk with `1 DRIVE` after a change, the way 1983 did it.
 **Two floppies.** The system disk boots in drive 1 with the OS, the help
 file and the tools; the Programs disk in drive 2 carries every example —
 Orbit Rescue, lunar lander, Breakout, the hat and the applications.
-The Programs disk has only five sectors free. Use Studio for saved work.
+The Programs disk has only two sectors free. Use Studio for saved work.
 `2 DRIVE` switches, `1 DRIVE` comes home.
 
 **And, if you have one, a memory card.** A RamWorks-style card in the aux
@@ -904,7 +905,7 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # all 141 console cases, serially
+make test                # all 143 console cases, serially
 make test T="-j 4"       # four emulators, separate scratch disks and configs
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
