@@ -230,7 +230,7 @@ turn on when a program wants them.
 | command | |
 |---|---|
 | `HELP HGR` | help for any word, read from a file you can edit — from any drive |
-| `MORE`, `MENU`, `SEE`, `RAMDISK` | tools that load themselves when first named |
+| `MORE`, `MENU`, `SEE`, `RAMDISK`, `DISKCHECK` | tools that load themselves when first named |
 | `2 DRIVE` | switch to the Programs disk — the examples and your big programs |
 | `CAT` | list the disk — number, lock, name, type, size |
 | `n LOAD` | compile a Forth source file off the floppy |
@@ -651,7 +651,7 @@ tag, catalog sector, delete flag and three little-endian CRC-16 values
 zeroes in these reserved locations. The OS refuses to overwrite other
 uses of those bytes. This protocol assumes readable sector writes.
 It cannot reconstruct physically damaged data, detect every silent
-payload error, or identify sectors lost before the record existed.
+payload error, or identify older leaks on its own. Use `DISKCHECK` for those.
 
 `n addr BLOAD` copies just the declared binary payload. It returns the
 length, or zero on failure. A range ending exactly at `$C000` fits. A
@@ -663,6 +663,74 @@ partway through can leave a partial copy.
 sector pair. Track 17 holds the catalog and VTOC. A freshly initialized
 data disk has 528 usable sectors. The system drive also reserves its
 kernel and boot source tracks.
+
+### Checking older disks and reclaiming orphaned sectors
+
+An interrupted save or delete on an older system can leave sectors
+marked in use with no file pointing to them. **Make a copy first.**
+Use this utility only on 35-track 2E Forth OS disks. It treats space
+outside the boot area and DOS filesystem as reclaimable. Private raw
+storage has no catalog entry and can look exactly like a leak.
+
+Boot the new system disk in drive 1. Mount a copy of the old disk in
+drive 2. At the Forth prompt, enter each line separately.
+
+```forth
+2 DRIVE
+DISKCHECK
+ORPHANS
+```
+
+`DISKCHECK` scans the selected disk and reports file and orphan counts.
+`ORPHANS` lists the track/sector pairs if it found any. The scan itself
+does not write. Normal drive selection can finish a pending journal
+operation. Keep the same disk mounted. **Only if you want to return
+those sectors to free space**, enter `REPAIR` on its own line.
+
+`REPAIR` repeats the check, compares the preview and the on-disk bitmap,
+then updates and verifies the VTOC. It reloads the catalog and runs
+`DISKCHECK` again. No file, list or data sector is rewritten. Once a
+sector is free, the next save can overwrite it. Reclaiming space cannot
+recreate filenames or infer the order of disconnected file fragments.
+
+The checker follows all 15 catalog sectors, including slots beyond the
+60 files displayed by `CAT`. It tracks list and data sectors for every
+live file, including locked files. It excludes track zero, track 17 and
+the fixed boot area on recognized system disks, even in drive 2.
+
+| Error | What interrupted the check or repair |
+|---|---|
+| 1 | A sector read failed. |
+| 2 | Unknown layout, invalid link or reserved track conflict. |
+| 3 | A journal record needs attention. Try mounting a copy in this OS first. |
+| 4 | A live sector is marked free. |
+| 5 | A sector is referenced twice, possibly by a cycle. |
+| 6 | Catalog size and sector-list count disagree. |
+| 7 | The disk or proposed changes differ from the preview. |
+| 8 | The bitmap write could not be verified. Re-select the drive and check again. |
+
+Older releases shipped a readable `SYSTEM.FTH` listing with a reference
+to its own second list at track 25, sector 4. The checker reports that
+specific legacy layout and protects the list. It does not reconstruct
+missing source bytes. New builds omit comment-only lines from that
+listing to keep it within one list. The boot source is separate.
+
+#### Preserving orphaned bytes on the host
+
+The companion tool reads DOS-order images. The first command only reports.
+The second exports each orphan to a new directory as a raw 256-byte file
+and creates a verified repaired copy. Both output names must be unused.
+
+```bash
+python3 tools/diskcheck.py old.dsk
+python3 tools/diskcheck.py old.dsk --salvage recovered --repair fixed.dsk
+```
+
+Exit status is 0 for a clean or successfully repaired image, 1 for
+orphans remaining in a check-only run and 2 for an error. The tool
+refuses unrecognized layouts and pending journals. The original image
+is never modified.
+
 
 ## Loading source from the disk
 
@@ -957,7 +1025,7 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # all 172 console cases, serially
+make test                # all 176 console cases, serially
 make test T="-j 4"       # four emulators, separate scratch disks and configs
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
@@ -972,6 +1040,9 @@ make test T="-j 4 write-faults write-faults-late delete-faults delete-faults-lat
 make test T="-j 4 persistent-faults dropped-faults multi-list-faults catalog-limit"
 make test T="-j 4 reboot-save-before reboot-save-after reboot-delete-before reboot-delete-after"
 make test T="-j 2 reboot-bad-map reboot-bad-catalog"
+make test T="-j 4 diskcheck-full diskcheck-changed diskcheck-io diskcheck-corrupt"
+python3 tools/test_diskcheck.py
+DISKCHECK_MAME=1 python3 tools/test_diskcheck.py
 ```
 
 The five sweeps overwrite **private copies** of drive 2. Together they
@@ -986,6 +1057,10 @@ from a real floppy save, construct the possible interrupted images, then
 boot each image twice in new MAME processes. The harness compares all
 143,360 bytes after each boot, including the damaged images that must
 remain untouched.
+
+The standalone checker tests generate 1,000 reproducible disk layouts.
+After `make disk monitor`, `DISKCHECK_MAME=1` also feeds generated disks
+through the native Forth utility and compares every byte of each image.
 
 The suite runs **headless** (`-video none -sound none`). It reads memory
 rather than the screen, so a window would only steal focus once per test.

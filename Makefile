@@ -184,7 +184,11 @@ $(DSK): $(BIN) $(BOOT1) build/bootsrc.bin $(DISKFILES) src/system.fth Makefile
 	@rm -f $@
 	$(A2KIT) mkdsk -v $(VOLUME) -t do -o dos33 -d $@
 	@python3 tools/mkdisk.py --reserve $@ build/bootsrc.bin
-	@$(A2KIT) put -d $@ -f SYSTEM.FTH -t txt < src/system.fth
+	@# This a2kit version aliases the second list sector with its first
+	@# data sector. Keep the readable OS listing within a single list.
+	@sed '/^\\/d' src/system.fth > build/system.txt
+	@test $$(wc -c < build/system.txt) -lt 31232 || { echo "SYSTEM.FTH exceeds one DOS list"; exit 1; }
+	@$(A2KIT) put -d $@ -f SYSTEM.FTH -t txt < build/system.txt
 	@set -e; for f in $(DISKFILES); do \
 	   $(A2KIT) put -d $@ -f $$(basename $$f) -t txt < $$f; done
 	@# the autoload hook maps WORD to WORD.FTH, so the inspection kit is

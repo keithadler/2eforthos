@@ -4100,6 +4100,138 @@ TESTS["catalog-limit"] = """
 """
 
 
+# The checker is an on-demand tool. All modifications here are confined
+# to the emulator's RAM disk, including the deliberately invalid metadata.
+DC_RAM = """
+    type RAMDISK
+    wait 4800
+    type 3 DRIVE
+    wait 2400
+    type DISKCHECK
+    wait 4800
+    check DC-ERROR 0
+    check DC-LOST 0
+    type : GETMAP 17 0 VTOCBUF RD DROP ;
+    type : LEAK GETMAP 1 0 STAKE 34 15 STAKE VWRITE DROP ;
+"""
+
+TESTS["diskcheck-full"] = DC_RAM + """
+    type GETMAP VTOCBUF 56 + 140 0 FILL VWRITE DROP
+    type DISKCHECK
+    wait 1000
+    check DC-LOST 528
+    type FREE
+    stack 0
+    clear
+    type REPAIR
+    wait 1800
+    check DC-ERROR 0
+    check DC-LOST 0
+    check NFREE 528
+    type S" 456" SAVE
+    type REUSED
+    wait 900
+    type 0 LOAD
+    wait 600
+    stack 456
+    clear
+    type DISKCHECK
+    wait 900
+    check DC-LOST 0
+    check DC-FILES 1
+    check NFREE 526
+    depth 0
+"""
+
+TESTS["diskcheck-changed"] = DC_RAM + """
+    type LEAK DISKCHECK
+    wait 900
+    check DC-LOST 2
+    type GETMAP 11 9 STAKE VWRITE DROP REPAIR
+    wait 900
+    check DC-ERROR 7
+    type FREE
+    stack 525
+    clear
+    type DISKCHECK
+    wait 900
+    check DC-LOST 3
+    type 1 DRIVE REPAIR
+    wait 1200
+    check DC-DRIVE 3
+    type 3 DRIVE REPAIR
+    wait 2400
+    check NFREE 528
+    check DC-LOST 0
+    depth 0
+"""
+
+TESTS["diskcheck-io"] = DC_RAM + """
+    type S" 987" SAVE
+    type KEEP
+    wait 900
+    type LEAK
+    type : NOREAD 2 PICK 17 = IF ARD ELSE 2DROP DROP 0 THEN ;
+    type : NOWRITE 2DROP DROP 0 ;
+    type : LATE AWR DROP 0 ;
+    type ' NOREAD 'ARD ! DISKCHECK
+    wait 900
+    check DC-ERROR 1
+    check DC-DRIVE 0
+    type ' ARD 'ARD ! REPAIR FREE
+    stack 524
+    clear
+    type DISKCHECK
+    wait 900
+    check DC-LOST 2
+    type ' NOWRITE 'AWR ! REPAIR
+    wait 1500
+    check DC-ERROR 8
+    type FREE
+    stack 524
+    clear
+    type DISKCHECK
+    wait 900
+    type ' LATE 'AWR ! REPAIR
+    wait 1500
+    check DC-ERROR 8
+    type ' AWR 'AWR ! CATLOAD DISKCHECK
+    wait 1200
+    check DC-LOST 0
+    check DC-ERROR 0
+    check NFREE 526
+    type 0 LOAD
+    wait 300
+    stack 987
+"""
+
+TESTS["diskcheck-corrupt"] = DC_RAM + """
+    type S" 123" SAVE
+    type LIVE
+    wait 900
+    type LEAK
+    type 0 FOPEN DROP FCLOSE
+    type FOT @ TSBUF 12 + C! FOS @ TSBUF 13 + C!
+    type FOT @ FOS @ TSBUF WR DROP DISKCHECK
+    wait 900
+    check DC-ERROR 5
+    check DC-DRIVE 0
+    type REPAIR FREE
+    stack 524
+    clear
+    type 17 15 SECBUF RD DROP 15 SECBUF 2 + C! 17 15 SECBUF WR DROP
+    type DISKCHECK
+    wait 900
+    check DC-ERROR 2
+    check DC-DRIVE 0
+    type GETMAP 1 VTOCBUF 196 + C! VWRITE DROP DISKCHECK
+    wait 900
+    check DC-ERROR 3
+    check DC-DRIVE 0
+    depth 0
+"""
+
+
 # A real floppy save, followed by fresh MAME processes with the two
 # possible catalog states at power loss. Build the record independently
 # from the pre/post disk images so boot cannot rely on surviving RAM.
@@ -4120,6 +4252,8 @@ def reboot_check(stage, work, shots, original):
     vt = 17 * 4096
     before_map = original[vt:vt + 256]
     allocated = saved[vt:vt + 256]
+    base_count = sum(original[vt + s*256 + i] not in (0, 255)
+                     for s in range(1, 16) for i in range(11, 256, 35))
     changed = [s for s in range(1, 16) if
                original[vt+s*256:vt+(s+1)*256] != saved[vt+s*256:vt+(s+1)*256]]
     if len(changed) != 1 or allocated == before_map:
@@ -4164,13 +4298,13 @@ def reboot_check(stage, work, shots, original):
     else:
         free = sum(b.bit_count() for b in expected[vt+56:vt+196])
         check = f"""
-        filesabs {14 if present else 13}
+        filesabs {base_count + int(present)}
         check NFREE {free}
         type FREE JSTATE
         stack 0 {free}
         clear
         type S" RESUME" FINDF
-        stack {13 if present else -1}
+        stack {base_count if present else -1}
         """
         if present:
             check += "    type LOAD\n    wait 900\n    stack 321\n"
@@ -4271,7 +4405,7 @@ def run_machine(name, script, work, shots):
         *(["-snapsize", os.environ["SNAPSIZE"], "-snapview", "internal"]
           if os.environ.get("SNAPSIZE") else []),
         # Fault matrices and the 61-save catalog test need several mounts.
-        "-nothrottle", "-seconds_to_run", "1200" if name == "catalog-limit" or "-faults" in name else "480",
+        "-nothrottle", "-seconds_to_run", "1200" if name == "catalog-limit" or "-faults" in name or name.startswith("diskcheck-") else "480",
         "-autoboot_delay", "0",
         "-autoboot_script", str(ROOT / "tools" / "contest.lua"),
         "-snapshot_directory", str(shots),
