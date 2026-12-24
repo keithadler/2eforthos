@@ -18,7 +18,7 @@
 : 2SWAP 3 ROLL 3 ROLL ;
 : 2OVER 3 PICK 3 PICK ;
 : SPACE 32 EMIT ;
-: SPACES 0 ?DO SPACE LOOP ;
+: SPACES 0 MAX 0 ?DO SPACE LOOP ;
 : TYPE 0 ?DO DUP I + C@ 127 AND EMIT LOOP DROP ;
 : COUNT DUP 1+ SWAP C@ ;
 
@@ -84,15 +84,15 @@ VARIABLE SRN VARIABLE SRD
 \ Digits come out least significant first, so they are laid down backwards
 \ into a buffer and the string is whatever is left between the pointer and
 \ the end.
-CREATE PICBUF 36 ALLOT
+$1870 CONSTANT PICBUF
 VARIABLE PICP
-: <# PICBUF 36 + PICP ! ;
-: HOLD PICP @ 1- DUP PICP ! C! ;
+: <# [ PICBUF 36 + ] LITERAL PICP ! ;
+: HOLD PICP @ DUP PICBUF = IF 2DROP EXIT THEN 1- DUP PICP ! C! ;
 : SIGN 0< IF 45 HOLD THEN ;
 : UD/MOD >R 0 R@ UM/MOD ROT ROT R> UM/MOD ROT ;
 : # BASE @ UD/MOD ROT DUP 9 > IF 7 + THEN 48 + HOLD ;
 : #S BEGIN # 2DUP OR 0= UNTIL ;
-: #> 2DROP PICP @ PICBUF 36 + OVER - ;
+: #> 2DROP PICP @ [ PICBUF 36 + ] LITERAL OVER - ;
 : U. 0 <# #S #> TYPE SPACE ;
 : U.R >R 0 <# #S #> R> OVER - SPACES TYPE ;
 : .R >R DUP ABS 0 <# #S ROT SIGN #> R> OVER - SPACES TYPE ;
@@ -100,6 +100,19 @@ VARIABLE PICP
 : ? @ . ;
 : .S DEPTH DUP 0 ?DO DUP I - PICK . LOOP DROP ;
 : -TRAILING BEGIN DUP 0> IF 2DUP + 1- C@ 32 = ELSE 0 THEN WHILE 1- REPEAT ;
+
+\ --- common constants, base selection and compile-time helpers ----------
+-1 CONSTANT TRUE  0 CONSTANT FALSE  32 CONSTANT BL
+: HEX 16 BASE ! ;  : DECIMAL 10 BASE ! ;  : BINARY 2 BASE ! ;
+: ON TRUE SWAP ! ;  : OFF FALSE SWAP ! ;
+: BUFFER: CREATE ALLOT ;
+: ACCEPT ( addr max -- count ) 0 MAX ASKLN ROT MIN >R SWAP R@ MOVE R> ;
+: HOLDS BEGIN DUP WHILE 1- 2DUP + C@ HOLD REPEAT 2DROP ;
+: [COMPILE] ' COMPILE, ; IMMEDIATE
+: AHEAD ['] BRANCH , HERE 0 , ; IMMEDIATE
+: 2LITERAL SWAP POSTPONE LITERAL POSTPONE LITERAL ; IMMEDIATE
+: [DEFINED] ' 0<> ; IMMEDIATE
+: [UNDEFINED] ' 0= ; IMMEDIATE
 
 \ --- CASE ------------------------------------------------------------------
 \ The control-flow stack is the data stack, so CASE marks its place with a
@@ -112,10 +125,9 @@ VARIABLE PICP
 \ --- shapes ----------------------------------------------------------------
 \ The drawing words in the kernel plot, span and fill; a rectangle outline is
 \ four spans, which is cheaper to write here than to carry in the image.
-VARIABLE FX1 VARIABLE FX2 VARIABLE FY1 VARIABLE FY2
-: HFRAME FY2 ! FY1 ! FX2 ! FX1 !
-  FX1 @ FX2 @ FY1 @ HLINE  FX1 @ FX2 @ FY2 @ HLINE
-  FX1 @ FY1 @ FY2 @ HVLINE  FX2 @ FY1 @ FY2 @ HVLINE ;
+: HFRAME ( x1 x2 y1 y2 -- )
+  2OVER 3 PICK HLINE 2OVER 2 PICK HLINE
+  3 PICK 2 PICK 2 PICK HVLINE HVLINE DROP ;
 
 \ --- talking to the disk ---------------------------------------------------
 \ Nothing below calls DREAD or DWRITE directly; everything goes through these.
@@ -574,14 +586,11 @@ VARIABLE LISTS
 : FCLOSE ( -- ) 0 FOOK ! ;
 : FEOF? ( -- f ) FOEOF @ ;
 
-VARIABLE FRA VARIABLE FRN VARIABLE FRG
 : FREAD ( addr n -- got )
-  FRN ! FRA ! 0 FRG !
-  FRN @ 0 ?DO
-    FGETC DUP 0< IF DROP LEAVE THEN
-    FRA @ FRG @ + C!
-    1 FRG +!
-  LOOP FRG @ ;
+  DUP >R 0 ?DO
+    FGETC DUP 0< IF 2DROP I UNLOOP R> DROP EXIT THEN
+    OVER I + C!
+  LOOP DROP R> ;
 
 \ A line rather than a byte.  Reads up to a carriage return, strips the high
 \ bit DOS stores text with, and says how many characters and whether the file
@@ -655,7 +664,7 @@ $CE CONSTANT 'SRC  $2000 CONSTANT LDBUF  $4000 CONSTANT LDTOP
   DUP LDTOP = IF 1- DUP C@ IF DROP ." SOURCE FULL" CR EXIT THEN THEN
   0 SWAP C!
   LDBUF BEGIN DUP C@ ?DUP WHILE 127 AND OVER C! 1+ REPEAT DROP
-  LDBUF 'SRC ! ;
+  DECIMAL LDBUF 'SRC ! ;
 
 \ --- words as commands ------------------------------------------------------
 \ A word the interpreter cannot find is offered here before it becomes a
@@ -671,15 +680,11 @@ $CE CONSTANT 'SRC  $2000 CONSTANT LDBUF  $4000 CONSTANT LDTOP
 \ and that is already wrapped in Forth.  Thirty-odd cells in the language
 \ card, against the several hundred a parser written entirely in Forth
 \ cost -- which is the difference between fitting and not.
-VARIABLE FQI VARIABLE FQF VARIABLE FQD VARIABLE FQN
 : (F#) ( int frac ndig neg -- )
-  FQN ! FQD ! FQF ! FQI !
-  FQI @ S>F
-  FQD @ IF
-    FQF @ S>F  1 FQD @ 0 DO 10 * LOOP S>F F/  F+
-  THEN
-  FQN @ IF -1 S>F F* THEN ;
-: F#ON ['] (F#) 'F# ! ;  F#ON
+  >R >R SWAP S>F R> ?DUP IF
+    SWAP S>F 1 SWAP 0 DO 10 * LOOP S>F F/ F+
+  ELSE DROP THEN R> IF -1 S>F F* THEN ;
+' (F#) 'F# !
 
 VARIABLE NFL VARIABLE NFA VARIABLE NFD
 VARIABLE NF2NO                          \ drive 2 already failed to answer
@@ -802,10 +807,8 @@ VARIABLE SHA VARIABLE SHW VARIABLE SHP VARIABLE SHQ
   -1 +LOOP ;
 
 \ Applesoft's WAIT: sit on a location until the masked bits match.
-VARIABLE WBA VARIABLE WBM VARIABLE WBV
 : WAIT-BIT ( addr mask val -- )
-  WBV ! WBM ! WBA !
-  BEGIN WBA @ C@ WBM @ AND WBV @ = UNTIL ;
+  >R BEGIN 2DUP SWAP C@ AND R@ = UNTIL R> DROP 2DROP ;
 
 \ --- lo-res lines ----------------------------------------------------------
 \ Forty blocks across and forty-eight down -- but in GR the bottom four text
@@ -816,9 +819,8 @@ VARIABLE WBA VARIABLE WBM VARIABLE WBV
 \ Forty blocks across and forty-eight down, so a span is a short loop and
 \ GPLOT does the masking.  GR is the right screen for a bar chart: two
 \ blocks to a byte and no shifting, against 560 pixels that need both.
-VARIABLE GLA VARIABLE GLB
-: GHLIN ( x1 x2 y -- ) GLA ! GLB ! GLB @ 1+ SWAP ?DO I GLA @ GPLOT LOOP ;
-: GVLIN ( y1 y2 x -- ) GLA ! GLB ! GLB @ 1+ SWAP ?DO GLA @ I GPLOT LOOP ;
+: GHLIN ( x1 x2 y -- ) ROT ROT 1+ SWAP ?DO I OVER GPLOT LOOP DROP ;
+: GVLIN ( y1 y2 x -- ) ROT ROT 1+ SWAP ?DO DUP I GPLOT LOOP DROP ;
 : GBAR ( x y n -- ) OVER + 1- ROT GVLIN ;
 
 \ --- saving a picture ------------------------------------------------------

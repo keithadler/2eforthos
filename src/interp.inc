@@ -395,6 +395,16 @@ Refill:
 @nostrip:
         rts
 
+; SOURCE returns the entire current line without advancing the parser.
+        prim    "SOURCE", W_SOURCE, 0
+        lda     #<TIB
+        sta     TMP1
+        lda     #>TIB
+        sta     TMP1+1
+        lda     TIBLEN
+        sta     WORDLEN
+        jmp     PushParsed
+
 ; PARSE-NAME -- the interpreter's own word parser, handed to Forth.  A word
 ; that wants an argument from the line it was typed on -- HELP HGR, say --
 ; parses it with this; length zero means the line had nothing more to give.
@@ -404,6 +414,7 @@ Refill:
         stx     XSAV
         jsr     ParseWord
         ldx     XSAV
+PushParsed:
         dex
         dex
         lda     TMP1
@@ -568,6 +579,8 @@ BuildIndex:
 ; Returns A = 0 not found, 1 ordinary, $FF immediate; TMP2 = code field.
 ; ---------------------------------------------------------------------------
 FindWord:
+        lda     WORDLEN
+        beq     @none
         jsr     HashName
         asl     a
         tay
@@ -614,20 +627,14 @@ FindWord:
         jmp     @loop
 @none:  lda     #0
         rts
-@found: clc                             ; code field = header + 5 + length
-        lda     TMP2
+@found: clc                             ; name length is at most 63
+        lda     WORDLEN
         adc     #5
-        sta     UTMP
-        lda     TMP2+1
-        adc     #0
-        sta     UTMP+1
-        clc
-        lda     UTMP
-        adc     WORDLEN
+        adc     TMP2
         sta     TMP2
-        lda     UTMP+1
-        adc     #0
-        sta     TMP2+1
+        bcc     :+
+        inc     TMP2+1
+:
         lda     FFLAGS
         and     #F_IMMED
         beq     @normal
@@ -639,41 +646,52 @@ FindWord:
 
 ; ---------------------------------------------------------------------------
 ; Number -- convert TMP1/WORDLEN.  Carry set on success, value in TMP2.
-; Accepts a leading '-' and a '$' prefix for hex.
+; Plain integers follow BASE. Allow the sign on either side of a prefix.
 ; ---------------------------------------------------------------------------
 Number:
         lda     #0
         sta     TMP2
         sta     TMP2+1
         sta     NNEG
-        sta     PIDX
-        lda     #10
+        tay
+        lda     BASEV
         sta     NBASE
-        lda     WORDLEN
-        bne     @notempty
-@fail0: clc                             ; @fail is out of branch range from
-        rts                             ; up here, so bail out locally
-@notempty:
-        ldy     #0
         lda     (TMP1),y
         cmp     #'-'
-        bne     @hex
-        lda     WORDLEN
-        cmp     #2
-        bcc     @fail0
-        inc     PIDX
-        lda     #1
-        sta     NNEG
-@hex:   ldy     PIDX
+        bne     :+
+        inc     NNEG
+        iny
         lda     (TMP1),y
-        cmp     #'$'
-        bne     @loop
+:       cmp     #'$'
+        bne     :+
         lda     #16
+        bne     @prefix
+:       cmp     #'%'
+        bne     :+
+        lda     #2
+        bne     @prefix
+:       cmp     #'#'
+        bne     @plain
+        lda     #10
+@prefix:
         sta     NBASE
-        inc     PIDX
-        lda     PIDX
-        cmp     WORDLEN
+        iny
+        lda     NNEG
+        bne     @start
+        lda     (TMP1),y
+        cmp     #'-'
+        bne     @start
+        inc     NNEG
+        iny
+        bne     @start
+@plain: lda     NBASE
+        cmp     #2
+        bcc     @fail
+        cmp     #37
         bcs     @fail
+@start: cpy     WORDLEN
+        bcs     @fail
+        sty     PIDX
 @loop:  lda     PIDX
         cmp     WORDLEN
         bcs     @ok
@@ -690,30 +708,8 @@ Number:
 @digit: cmp     NBASE
         bcs     @fail
         sta     NDIG
-        lda     TMP2                    ; accumulator *= BASE, by repeated add
-        sta     UTMP
-        lda     TMP2+1
-        sta     UTMP+1
         lda     NBASE
-        sec
-        sbc     #1
-        sta     NCNT
-@mul:   clc
-        lda     TMP2
-        adc     UTMP
-        sta     TMP2
-        lda     TMP2+1
-        adc     UTMP+1
-        sta     TMP2+1
-        dec     NCNT
-        bne     @mul
-        clc
-        lda     TMP2
-        adc     NDIG
-        sta     TMP2
-        lda     TMP2+1
-        adc     #0
-        sta     TMP2+1
+        jsr     AccDigit
         inc     PIDX
         bne     @loop
 @ok:    lda     NNEG
@@ -976,60 +972,15 @@ NumberF:
         sec
         rts
 
-; Print TMP2 as an unsigned decimal.  The pictured-output words would do
-; this better, but they are Forth, in the language card, and Error is
-; assembly that has to work when the dictionary is what went wrong.
-; Repeated subtraction of the five powers of ten, leading zeros suppressed.
-PDECTAB:
-        .word   10000, 1000, 100, 10, 1
-PrDec:
-        lda     #0
-        sta     NCNT                    ; have we printed anything yet
-        ldy     #0
-@digit: lda     #0
-        sta     NDIG
-@sub:   sec
-        lda     TMP2
-        sbc     PDECTAB,y
-        sta     UTMP
-        lda     TMP2+1
-        sbc     PDECTAB+1,y
-        bcc     @next                   ; would go negative: digit is done
-        sta     TMP2+1
-        lda     UTMP
-        sta     TMP2
-        inc     NDIG
-        bne     @sub
-@next:  lda     NDIG
-        bne     @emit
-        lda     NCNT
-        beq     @skip                   ; still in the leading zeros
-@emit:  lda     #1
+; Integers and the decimal float scanner share the multiply-add.
+Acc10:  lda     #10
+AccDigit:
         sta     NCNT
-        lda     NDIG
-        clc
-        adc     #'0'
-        jsr     PutChar
-@skip:  iny
-        iny
-        cpy     #10
-        bne     @digit
-        lda     NCNT
-        bne     @done
-        lda     #'0'                    ; the number was zero
-        jsr     PutChar
-@done:  rts
-
-; TMP2 = TMP2*10 + NDIG.  Nine adds rather than shifts, because it runs
-; once per digit typed and being obviously right is worth more here than
-; a dozen cycles.
-Acc10:
+        dec     NCNT
         lda     TMP2
         sta     UTMP
         lda     TMP2+1
         sta     UTMP+1
-        lda     #9
-        sta     NCNT
 @l:     clc
         lda     TMP2
         adc     UTMP
@@ -1071,11 +1022,18 @@ Error:
         lda     #>INLINE
         sta     TMP2+1
         jsr     PutStr
+        ; Loaded source is at most 8191 bytes. Line numbers fit PrintDec.
+        lda     BASEV
+        pha
+        lda     #10
+        sta     BASEV
         lda     LINENO
-        sta     TMP2
+        sta     TMP1
         lda     LINENO+1
-        sta     TMP2+1
-        jsr     PrDec
+        sta     TMP1+1
+        jsr     PrintDec
+        pla
+        sta     BASEV
 @nowhere:
         stx     XSAV
         ROMIN
@@ -1230,6 +1188,40 @@ STKSTR: .byte   " STACK?", $0D, $00
         iny
         bne     @l
 @done:  NEXT
+
+; FIND keeps the original counted address on a miss. FindWord uses
+; the opposite signs internally: $FF immediate, 1 ordinary.
+        prim    "FIND", W_FIND, 0
+        lda     0,x
+        sta     TMP1
+        lda     1,x
+        sta     TMP1+1
+        ldy     #0
+        lda     (TMP1),y
+        sta     WORDLEN
+        inc     TMP1
+        bne     :+
+        inc     TMP1+1
+:       jsr     FindWord
+        tay
+        beq     @flag
+        lda     TMP2
+        sta     0,x
+        lda     TMP2+1
+        sta     1,x
+@flag:  dex
+        dex
+        tya
+        eor     #$FF
+        clc
+        adc     #1
+        sta     0,x
+        bpl     :+
+        lda     #$FF
+        bmi     @high
+:       lda     #0
+@high:  sta     1,x
+        NEXT
 
         prim    "'", W_TICK, 0
         jsr     ParseWord

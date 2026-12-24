@@ -421,14 +421,108 @@ TESTS = {
     stack 0 56
 """,
 
+"base-input": """
+    type HEX FF 10 -A #10 %1010 DECIMAL
+    stack 10 10 -10 16 255
+    clear
+    type BINARY 1011 $FF $-A -%11 #-25 DECIMAL
+    stack -25 -3 -10 255 11
+    clear
+    type 36 BASE ! Z 10 DECIMAL BASE @
+    stack 10 36 35
+    clear
+    type HEX : MASK FF AND ; DECIMAL 1234 MASK
+    stack 210
+    clear
+    type HEX FF 0 <# #S #> SWAP C@ DECIMAL
+    stack 70 2
+    clear
+    type 123 1 .R -1 SPACES 42
+    stack 42
+""",
+
+"find-words": """
+    type HERE C" DUP" FIND SWAP ' DUP = ROT HERE =
+    stack -1 -1 -1
+    clear
+    type C" IF" FIND SWAP ' IF =
+    stack -1 1
+    clear
+    type C" MISSING" DUP FIND ROT ROT = SWAP
+    stack 0 -1
+    clear
+    type C" " FIND NIP
+    stack 0
+    clear
+    type : NAMED C" SWAP" FIND DROP EXECUTE ;
+    type 11 22 NAMED
+    stack 11 22
+    clear
+    type [DEFINED] DUP [UNDEFINED] QQQQ [DEFINED] QQQQ [UNDEFINED] IF
+    stack 0 0 -1 -1
+    clear
+    type : FEATURE [DEFINED] TRUE LITERAL ;
+    type FEATURE
+    stack -1
+""",
+
+"compile-extra": """
+    type : PAIR [ 17 29 ] 2LITERAL ;
+    type PAIR
+    stack 29 17
+    clear
+    type : SKIPIT 11 AHEAD 99 THEN 22 ;
+    type SKIPIT
+    stack 22 11
+    clear
+    type : TWICE [COMPILE] DUP ;
+    type 8 TWICE
+    stack 8 8
+    clear
+    type : TESTFLAG [UNDEFINED] MISSING LITERAL ;
+    type TESTFLAG
+    stack -1
+""",
+
+"buffers-extra": """
+    type TRUE FALSE BL
+    stack 32 0 -1
+    clear
+    type VARIABLE SWITCH SWITCH ON SWITCH @ SWITCH OFF SWITCH @
+    stack 0 -1
+    clear
+    type 7 BUFFER: BUF HERE BUF - BUF 7 77 FILL BUF 6 + C@
+    stack 77 7
+    clear
+    type SOURCE NIP
+    stack 10
+    clear
+    type SOURCE DROP C@ SOURCE DROP C@
+    stack 83 83
+    clear
+    type 42 0 <# #S S" USD" HOLDS #> SWAP DUP C@ SWAP 2 + C@
+    stack 68 85 5
+    clear
+    type PICBUF 1- C@ 0 0 <# BUF 7 HOLDS BUF 7 HOLDS BUF 7 HOLDS
+    type BUF 7 HOLDS BUF 7 HOLDS BUF 7 HOLDS #> NIP SWAP PICBUF 1- C@ =
+    stack -1 36
+    clear
+    type BUF 4 ACCEPT
+    type ABCDEFG
+    wait 120
+    stack 4
+    type DROP BUF C@ BUF 3 + C@ BUF 4 + C@
+    stack 77 68 65
+""",
+
 "pictured": """
     type 12345 0 <# #S #> NIP
     stack 5
     type DROP 255 0 <# #S #> DROP C@
     stack 50
-    type DROP 16 BASE ! 255 0 <# #S #> NIP
+    type DROP 16 BASE ! FF 0 <# #S #> NIP
     stack 2
-    type DROP 10 BASE !
+    type DROP DECIMAL
     depth 0
 """,
 

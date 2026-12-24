@@ -734,6 +734,17 @@ W_SQUOTE:
         .byte   'C', '"'
 W_CQUOTE:
         jsr     ParseQuoted
+        ldy     STATEV
+        bne     @compile
+        sta     SQBUF-1                 ; counted view of the same text as S"
+        dex
+        dex
+        lda     #<(SQBUF-1)
+        sta     0,x
+        lda     #>(SQBUF-1)
+        sta     1,x
+        NEXT
+@compile:
         lda     #<W_PCQUOTE
         ldy     #>W_PCQUOTE
         jsr     CommaWord

@@ -408,29 +408,29 @@ that is then called.
 ```
 stack     DUP DROP SWAP OVER ROT NIP ?DUP DEPTH >R R> R@ 2DUP 2DROP
 maths     + - * U/MOD / MOD /MOD 1+ 1- 2* 2/ NEGATE ABS MIN MAX
-logic     AND OR XOR INVERT
+logic     AND OR XOR INVERT TRUE FALSE
 compare   = <> < > U< 0= 0<
 memory    @ ! C@ C! +!
 i/o       EMIT KEY CR SPACE PAGE . ."
 control   IF ELSE THEN BEGIN UNTIL AGAIN WHILE REPEAT DO LOOP I EXIT EXECUTE
 define    : ; VARIABLE CONSTANT CREATE IMMEDIATE , C, ALLOT HERE ' \
-system    STATE BASE DP LATEST WORDS BYE
+system    STATE BASE HEX DECIMAL BINARY DP LATEST WORDS BYE
 stack2    -ROT TUCK 2SWAP 2OVER PICK ROLL 2>R 2R> 2R@
 maths2    UM* UM/MOD M* SM/REM FM/MOD */ */MOD S>D LSHIFT RSHIFT
 double    D+ D- DNEGATE DABS D.
 memory    @ ! C@ C! +! 2@ 2! CMOVE MOVE FILL ERASE BLANK COUNT WITHIN
-          CELL+ CELLS CHAR+ CHARS ALIGN ALIGNED >BODY
+          CELL+ CELLS CHAR+ CHARS ALIGN ALIGNED >BODY ON OFF BUFFER:
 loops     DO ?DO LOOP +LOOP I J LEAVE UNLOOP
 compile   [ ] LITERAL POSTPONE ['] [CHAR] CHAR COMPILE, RECURSE DOES>
-          IMMEDIATE ( \
-strings   ." S" C" ABORT" TYPE -TRAILING
-output    . U. .R U.R ? .S <# # #S #> HOLD SIGN
+          IMMEDIATE AHEAD 2LITERAL [COMPILE] [DEFINED] [UNDEFINED] ( \
+strings   ." S" C" ABORT" TYPE -TRAILING BL FIND
+output    . U. .R U.R ? .S <# # #S #> HOLD HOLDS SIGN
 control2  CASE OF ENDOF ENDCASE ABORT
 system2   FORGET WORDS BYE
 graphics  HGR TEXT HCLS HCOLOR HXOR HPLOT HLINE HVLINE HLINE2 HBOX
           HPOINT HCIRCLE HDISC HFRAME HFILL BLIT
 hires text TAT TEMIT TINV T."
-input     KEY? KEYC BTN PADDLE
+input     KEY? KEYC BTN PADDLE ACCEPT SOURCE
 sound     CLICK TONE
 timing    MS VBL
 disk      DREAD DWRITE
@@ -439,7 +439,26 @@ banks     AUXBANK MAINBANK
 files     CATLOAD FREE ASKLN
 ```
 
-Numbers accept a leading `-` and a `$` prefix for hex.
+Integer input and output follow `BASE` (2 through 36). Boot and `LOAD`
+start in decimal. Use `HEX`, `BINARY` or `DECIMAL` to switch. In hex,
+`10` means sixteen, so use `DECIMAL` to switch back. Prefix a number
+with `$` for hex, `%` for binary or `#` for decimal to override the
+current base. A minus sign can go before or after the prefix.
+
+```forth
+HEX FF DECIMAL .             ( prints 255 )
+C" DUP" FIND . DROP          ( prints -1 for an ordinary word )
+32 BUFFER: MSG
+MSG 32 ACCEPT
+MSG SWAP TYPE                ( echoes up to 32 bytes )
+```
+
+Use `ACCEPT` last on a line. It reuses the input buffer returned by
+`SOURCE` and copies at most 95 bytes. `FIND` returns an execution token
+and 1 for an immediate word or -1 for an ordinary word. On a miss it
+returns the original counted string and 0. Pictured numeric output holds
+36 bytes. Once full, the buffer ignores extra characters from `HOLD` and
+`HOLDS`.
 
 ## The double hi-res driver
 
@@ -860,9 +879,9 @@ session.
 | `$1000-$186F` | the parsed catalog, 36 bytes per file |
 | `$1870-$1FFF` | every buffer that would otherwise ship as zeros in the image — hash buckets, flood seed stacks, line buffers, disk decode table, float stack (the whole map is in `src/kernel.inc`) |
 | `$2000-$3FFF` | hi-res page 1 — in **both** banks; aux and main interleave byte by byte to make 560 pixels per row. While booting, the first 4K of main holds a track of the system's source |
-| `$4000-$8340` | the kernel |
-| `$8341-$BFFF` | the user's dictionary, growing upward — 15,551 bytes |
-| `$D000-$FE49` | the system's own dictionary, in the language card |
+| `$4000-$8560` | the kernel |
+| `$8561-$BFFF` | the user's dictionary, growing upward — 15,007 bytes |
+| `$D000-$FFF0` | the system's own dictionary, in the language card |
 | `$FFFA-$FFFF` | the CPU vectors, copied there from ROM |
 
 The kernel and the dictionary share one 32K region, so moving something from
@@ -889,12 +908,10 @@ flood fill would have quietly destroyed every disk read until the next boot
 — while the whole test suite stayed green, because no test happened to fill
 and then read.
 
-**A fresh boot now leaves 15,551 bytes free.** The system's dictionary in
-the language card is the scarcer resource these days: it has its first free byte at `$FE4A` of
-a `$FFF9` ceiling, so 431 bytes remain for the system to grow into. That
-figure comes from `tools/lcend.lua`, which finds the last word's `EXIT`;
-sampling `DP` once a frame, which is what it replaced, was wrong by hundreds
-of bytes in either direction depending on what the last frame compiled.
+**A fresh boot now leaves 15,007 bytes free.** The system's dictionary in
+the language card has just 8 bytes of headroom between its first free
+byte at `$FFF1` and the `$FFF9` ceiling. Measure this with `tools/lcend.lua`,
+which locates the last word's `EXIT` after boot.
 
 Zero page: `$00-$4F` is left alone — the monitor's text window state and the
 80-column firmware's own variables live there, and the console calls both on
@@ -1025,9 +1042,10 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # all 176 console cases, serially
+make test                # all 180 console cases, serially
 make test T="-j 4"       # four emulators, separate scratch disks and configs
 make test T="arith xor"  # named tests
+make test T="-j 4 base-input find-words compile-extra buffers-extra"
 python3 tools/contest.py --list
 ```
 
@@ -1136,12 +1154,12 @@ Compiling the system into the card rather than letting the dictionary run
 across the `$C000` hole means no definition can ever straddle it, which is
 the failure that arrangement would invite.
 
-**A fresh boot leaves 15,551 bytes** — with 431 spare in the card.
+Check free space with `UNUSED .` before reserving a large buffer. An
+allocation that would cross the dictionary boundary prints
+`DICTIONARY FULL` and returns to the prompt.
 
 ## Known issues
 
-- **Nothing checks for dictionary overflow.** If `HERE` runs past `$BFFF` it
-  walks into the I/O page, and writing there throws soft switches.
 - **`tools/words.lua` shows only odd columns.** The console keeps even
   columns in auxiliary memory and the script reads main.
 

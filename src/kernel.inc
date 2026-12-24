@@ -43,17 +43,18 @@ INBUFSZ = 96                  ; a quoted string, or a typed line
 ; and the disk decode table was later allocated on top of them from another
 ; file, so a flood fill would have quietly destroyed every disk read until
 ; the next boot.  Allocate from this list, never around it.
-                                ; $1870-$18AF spare: the hash buckets were
-                                ; here while there were sixteen of them
+                                ; $1870-$1893 PICBUF in system.fth (36 bytes)
+                                ; $1894-$18AF spare
 NUMBUF   = $18B0                ; 20: digits, emitted in reverse
 LVSTK    = $18C4                ; 32: pending LEAVEs while compiling
                                 ; $18E4-$18FF spare
 FSXL     = $1900                ; 256: flood fill seed stack, x low bytes
 FSXH     = $1A00                ; 256: seed stack, x high bytes
 FSY      = $1B00                ; 256: seed stack, y
-SQBUF    = $1C00                ; 96 (INBUFSZ): a quoted string
-INBUF    = $1C60                ; 96 (INBUFSZ): ASKLN's copy of a typed line
-                                ; $1CC0-$1CFF spare
+                                ; $1C00 count byte for interpreted C"
+SQBUF    = $1C01                ; 96 (INBUFSZ): a quoted string
+INBUF    = $1C61                ; 96 (INBUFSZ): ASKLN's copy of a typed line
+                                ; $1CC1-$1CFF spare
 D2NIBDEC = $1D00                ; 256: 6-and-2 decode, built at cold start.
                                 ; Page aligned like D2NIBM/D2NIBA, though
                                 ; only the encode side is cycle-critical.
