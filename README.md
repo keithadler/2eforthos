@@ -93,7 +93,15 @@ built in: a press becomes an `EV-DOWN` at the right coordinates and
 
 ![events and hit testing](docs/images/ex-pointer.png)
 
-**Two games you can play from the keyboard.** At a fresh prompt, type
+**Orbit Rescue** puts you above the colony with three hull points and
+three lanes of traffic. At a fresh prompt, type `ORBIT` twice, pressing
+Return after each word. Space launches. Use W/S or the up and down arrows
+to catch at least nine of the twelve marked pods and dodge the mines.
+P pauses, Space resumes and Escape returns to Forth.
+
+![Orbit Rescue above the colony](docs/images/game-orbit.png)
+
+**Lander and Breakout** also work from the keyboard. At a fresh prompt, type
 `LANDER` once to load it and again to fly. Use A for thrust and Z/X to
 steer. Bring both feet over the pad and watch for SPEED OK. In `BREAKOUT`,
 use Z/X to start moving, Space to stop, and P to return to the paddle.
@@ -228,8 +236,9 @@ to the Programs disk with `1 DRIVE` after a change, the way 1983 did it.
 
 **Two floppies.** The system disk boots in drive 1 with the OS, the help
 file and the tools; the Programs disk in drive 2 carries every example —
-lunar lander, Breakout, the hat, the applications — and hundreds of free
-sectors for what you build. `2 DRIVE` switches, `1 DRIVE` comes home.
+Orbit Rescue, lunar lander, Breakout, the hat and the applications.
+The Programs disk has 19 sectors free. Use a separate disk for larger files.
+`2 DRIVE` switches, `1 DRIVE` comes home.
 
 **And, if you have one, a memory card.** A RamWorks-style card in the aux
 slot is entirely optional — without it `RAMDISK` says so and drives 1 and 2
@@ -317,7 +326,7 @@ verifies every CRC.
 | `src/d2core.inc` | the Disk II driver: seek, read, write, 6-and-2 |
 | `src/diskii.inc` | Forth bindings for it (`DREAD`, `DWRITE`) |
 | `src/zp.inc` | zero page allocation |
-| `examples/*.FTH` | forty Forth programs — demos, tutorials, libraries, games and applications — put on the Programs disk by `make disk` |
+| `examples/*.FTH` | 42 Forth programs — demos, tutorials, libraries, games and applications — put on the Programs disk by `make disk` |
 | `disk/*` | the plain text files that also go on it |
 | `docs/` | the language reference, tutorial, history and demo gallery |
 | `test/hirestest.s` | drives the graphics driver from plain assembly, no Forth |
@@ -641,7 +650,7 @@ Three kinds, in increasing order of how much of the system they need:
 |---|---|
 | `examples/hello.s` | 31 bytes of 6502 that prints a string through the monitor ROM. Where this started. |
 | `test/hirestest.s` | drives `hires.inc` directly — no Forth, no disk, just the screen driver and a diagonal. |
-| `examples/*.FTH` | forty Forth programs on the Programs disk — demos, a commented tutorial set, libraries, three games and four applications. |
+| `examples/*.FTH` | 42 Forth programs on the Programs disk — demos, a commented tutorial set, libraries, games and applications. |
 
 Both assembly ones still build:
 
@@ -873,7 +882,7 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # all 137 console cases, serially
+make test                # all 138 console cases, serially
 make test T="-j 4"       # four emulators, separate scratch disks and configs
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
@@ -884,8 +893,8 @@ rather than the screen, so a window would only steal focus once per test.
 
 Each case runs with private disk copies, emulator settings and snapshots.
 Only explicit `shot-*` captures go to `shots/apple2ee/`, where MAME appends
-a numbered PNG. Run those serially. To replay the two games, use
-`make test T="shot-lander shot-breakout"`. The tests wait for in-game
+a numbered PNG. Run those serially. To replay the three games, use
+`make test T="shot-orbit shot-lander shot-breakout"`. The tests wait for in-game
 variables with `await`, then send game-port or keyboard input. A successful case requires both a clean
 MAME exit and a final Lua result matching the assertion counts. A timeout
 after the first passing assertion still fails the case.

@@ -1136,6 +1136,42 @@ TESTS = {
 # three steps of gravity, one step of burn, the ground under a spot, and
 # the touchdown test both ways.  LANDER itself is interactive and is not
 # run here; every piece it is made of is.
+"orbit": """
+    wait 300
+    type ORBIT
+    wait 4800
+    type ORBIT
+    await O-READY 1
+    key 32
+    await O-SAVED 1
+    key 87
+    await O-LANE 0
+    key 80
+    await O-READY 4
+    key 32
+    await O-PASS 2
+    await O-SAVED 2
+    key 83
+    await O-LANE 1
+    key 27
+    wait 180
+    depth 0
+    type O-HULL @
+    stack 3
+    clear
+    type O-RESET O-CONTACT O-CONTACT O-SAVED @ O-HULL @
+    stack 2 1
+    clear
+    type 5 O-PASS ! O-CONTACT O-SECTOR O-DONE
+    stack 0 2
+    clear
+    type 18 O-PASS ! 8 O-SAVED ! O-DONE O-WIN 9 O-SAVED ! O-WIN
+    stack -1 0 -1
+    clear
+    type 0 O-HULL ! O-WIN O-RESET O-SECTOR O-HULL @ O-SAVED @
+    stack 0 3 1 0
+""",
+
 "lander": """
     wait 300
     drive 2
@@ -1531,7 +1567,7 @@ TESTS = {
 
 # Life: the glider is the proof -- four generations move it one cell down
 # and one right, or the rules are wrong.  The paging CAT is exercised by
-# the MENU flows against the 28-file catalog.
+# the MENU flows against the Programs catalog.
 "life": """
     wait 300
     type LIFE
@@ -2238,6 +2274,47 @@ TESTS = {
 # Portraits of the games, for docs/images and the README.
 # Seed 9 puts the pad within reach of the initial drift. Use the game
 # port to brake on the way down, without writing to the ship's state.
+# Fly all three sectors with keyboard input, then retry to check the record.
+"shot-orbit": """
+    wait 300
+    type ORBIT
+    wait 4800
+    type 1 RND-SEED!
+    type ORBIT
+    await O-READY 1
+    shot
+    key 32
+    await O-PASS 1
+    key 87
+    await O-PASS 3
+    key 83
+    key 83
+    await O-PASS 5
+    key 87
+    await O-PASS 7
+    key 87
+    await O-PASS 8
+    key 83
+    key 83
+    await O-PASS 10
+    key 87
+    await O-PASS 11
+    key 83
+    await O-PASS 14
+    key 87
+    key 87
+    await O-PASS 16
+    await O-READY 3
+    shot
+    key 32
+    await O-READY 1
+    key 27
+    wait 240
+    depth 0
+    type O-BEST @ O-HULL @ O-SAVED @
+    stack 0 3 12
+""",
+
 "shot-lander": """
     drive 2
     wait 600

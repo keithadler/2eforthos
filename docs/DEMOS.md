@@ -112,6 +112,27 @@ it as a text file a spreadsheet could read off a null modem.
 
 ---
 
+## ORBIT
+
+![Orbit Rescue launch screen](images/game-orbit.png)
+
+At a fresh prompt, enter `ORBIT` to load [ORBIT.FTH](../examples/ORBIT.FTH)
+and `ORBIT` again to play. Press Space to launch. Each tap of W or S
+moves one lane up or down. The arrow keys work too. P pauses, Space
+resumes and Escape returns to the console.
+
+Stay in the middle for the first pod, then move up to clear the mine and
+catch the next pod. The remaining lanes vary. Each sector brings six
+encounters at a faster pace. Finish all three with at least nine pods and
+one hull point left. A mine costs one of your three hull points.
+
+Space at the result screen prepares another flight. BEST tracks the most
+pods recovered in a finished run while the game is loaded. To replay the
+screenshot route, enter `1 RND-SEED!` just before the second `ORBIT`,
+or run `make test T=shot-orbit` to let MAME handle the keys.
+
+![All twelve pods rescued with the hull intact](images/game-rescued.png)
+
 ## LANDER
 
 `examples/LANDER.FTH` — `CAT` for its number, then `n LOAD`, then `LANDER`.
