@@ -540,6 +540,11 @@ Disk II directly — phase stepping, 4-and-4 address fields, 6-and-2 data — an
 writes. A DOS 3.3 *filesystem* is still what is on the floppy, so the image
 stays readable by anything else; what went away is DOS the program.
 
+Both words return error 4 for an invalid track (outside 0–34), sector
+(outside 0–15), or 256-byte buffer that crosses I/O space or reaches the
+reserved top page. Supply a free buffer such as `$0D00`. Raw transfers
+can still overwrite live RAM or any valid sector, including boot sectors.
+
 **The nibbles are decoded as they arrive**, the way RWTS did it: each disk
 byte is looked up in a 256-byte table and exclusive-ored into the running
 value inside the read loop, about twenty cycles of the thirty-two between
@@ -610,13 +615,26 @@ it twice puts the screen back.
 
 ## Writing files
 
-`addr len SAVE` and `addr len BSAVE` ask for a name and create a DOS file:
-sectors marked used in the VTOC, a track/sector list naming them, the data,
-and a catalog entry pointing at the list. Nothing is written until all four
-are ready except the data sectors, which are harmless on their own — an
-interrupted save leaks sectors rather than corrupting the catalog. `BSAVE`
-writes DOS's four-byte header (load address, then length) and `n addr BLOAD`
-steps it back off and returns the length.
+`addr len SAVE` and `addr len BSAVE` prompt for a name. Both take up to
+32,763 bytes below `$C000`. A file needs one list sector per 122 data
+sectors, with at least one list even for empty text. A binary file adds
+a four-byte DOS header. The in-memory catalog holds 60 files.
+
+The OS writes data and sector lists first, commits the free-space bitmap
+(VTOC), then publishes the catalog entry. Running out of room leaves
+the catalog and on-disk bitmap unchanged. A failure between the last two
+writes can leave allocated sectors with no file pointing to them.
+
+`n addr BLOAD` copies just the declared binary payload. It returns the
+length, or zero on failure. A range ending exactly at `$C000` fits. A
+larger one is rejected before copying. Choose unused RAM, since the
+range check cannot tell which bytes your program needs. A read failure
+partway through can leave a partial copy.
+
+`INIT` reserves track zero on every drive because zero marks an unused
+sector pair. Track 17 holds the catalog and VTOC. A freshly initialized
+data disk has 528 usable sectors. The system drive also reserves its
+kernel and boot source tracks.
 
 ## Loading source from the disk
 
@@ -632,6 +650,12 @@ The text goes on **hi-res page 1**, which costs no dictionary at all — and
 that matters, because the definitions the file makes have to fit somewhere.
 Turning the graphics screen on while a file is still being read overwrites
 what is left of it.
+
+The buffer has room for 8,191 source bytes and a terminating zero. An
+oversized source file stops with `SOURCE FULL` before execution. Each
+line can hold 255 bytes. A longer line stops the load with `LINE TOO LONG`.
+During compilation, `ALLOT`, `,` and `C,` check the proposed dictionary end.
+`UNUSED` reaches zero at `$C000`, just above the last writable byte.
 
 That buffer needs care. `80STORE` is set for the console, and with `80STORE`
 set `$2000-$3FFF` follows `PAGE2` — which the 80-column firmware toggles on
@@ -905,11 +929,28 @@ in `XSAV` before waiting for a line, so while the prompt is up the whole stack
 can be read out of zero page.
 
 ```bash
-make test                # all 143 console cases, serially
+make test                # all 160 console cases, serially
 make test T="-j 4"       # four emulators, separate scratch disks and configs
 make test T="arith xor"  # named tests
 python3 tools/contest.py --list
 ```
+
+To repeat the storage and memory stress tests, run
+
+```bash
+make test T="-j 4 sweep-00 sweep-07 sweep-14 sweep-21 sweep-28"
+make test T="-j 4 sector-guards cache-write catalog-cycle list-cycle full-disk multi-list binary-edges load-boundary source-line dictionary-edges"
+make test T="-j 2 write-faults catalog-limit"
+```
+
+The five sweeps overwrite **private copies** of drive 2. Together they
+write all 560 sectors, read back in reverse order and check 143,360 bytes.
+After each emulator exits, Python compares the saved image against the
+expected DOS sector order and checks that the other tracks stayed intact.
+The other cases exercise corrupt links, cache invalidation, an exact-fit
+save and a failed save, a second sector list, and memory limits. The last
+pair injects a failure at each of four writes and checks that deleting a
+file from a full catalog makes room for a new one.
 
 The suite runs **headless** (`-video none -sound none`). It reads memory
 rather than the screen, so a window would only steal focus once per test.

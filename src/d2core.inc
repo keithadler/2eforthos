@@ -274,7 +274,10 @@ D2FindAddr:
         asl     a                       ; believe the disk and seek again
         sta     D2CURH
         jsr     D2Seek
-        jmp     D2FindAddr
+        dec     D2BUDGET+1              ; a bad track must not renew the budget
+        bne     @find
+        sec
+        rts
 
 ; D2ReadData -- the data field that follows an address field, decoded into
 ; the 256 bytes at D2PTR.  Returns A = 0 on success, 1 if no data field
@@ -337,7 +340,11 @@ D2ReadData:
 ; Returns A = 0 on success, non-zero if it could not be read.
 D2ReadSector:
         jsr     D2Prepare
-@again: jsr     D2FindAddr
+        lda     #64                     ; four turns with no matching sector
+        sta     D2TRIES
+@again: dec     D2TRIES
+        beq     @none
+        jsr     D2FindAddr
         bcs     @none
         cmp     D2SEC
         bne     @again
@@ -629,7 +636,11 @@ D2WriteSector:
         beq     @found
         asl     a                       ; head is not where we thought
         sta     D2CURH
-        jmp     D2WriteSector
+        jsr     D2Seek                  ; keep the existing search budget
+        dec     D2BUDGET+1
+        bne     @find
+        lda     #1
+        rts
 @nope:  pla
 @spent: dec     D2BUDGET                ; 125 groups of 256 bytes
         bne     @find

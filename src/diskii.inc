@@ -23,13 +23,15 @@
 ; and one recalibration.  DRIVE in system.fth wraps this and reloads the
 ; catalog, which is almost always what switching is for.
         prim    "DRVSEL", W_DRVSEL, 0   ; n --
+        lda     1,x
+        bne     @first
         lda     0,x
-        inx
-        inx
         cmp     #2
-        beq     :+
-        lda     #1
-:       sec
+        beq     @valid
+@first: lda     #1
+@valid: inx
+        inx
+        sec
         sbc     #1
         cmp     D2DRVN
         beq     @same                   ; reselecting costs nothing
@@ -52,6 +54,10 @@
 ; DSEEK -- move to a track without reading anything.
         prim    "DSEEK", W_DSEEK, 0     ; track --
         lda     0,x
+        cmp     #35
+        bcs     @skip
+        ldy     1,x
+        bne     @skip
         sta     D2TRK
         inx
         inx
@@ -60,15 +66,40 @@
         jsr     D2Seek
         ldx     XSAV
         NEXT
+@skip:  inx
+        inx
+        NEXT
 
 
-        prim    "DWRITE", W_DWRITE, 0   ; track sector addr -- err
+; Reject the whole cell, before narrowing it or touching the drive.
+; A successful request transfers 256 bytes in main RAM or the language card.
+SectorArgs:
+        lda     5,x
+        ora     3,x
+        bne     @bad
+        lda     4,x
+        cmp     #35
+        bcs     @bad
+        lda     2,x
+        cmp     #16
+        bcs     @bad
         lda     0,x
+        cmp     #1
+        lda     1,x
+        adc     #0                      ; high byte of addr + 255
+        bcs     @bad
+        cmp     #$C0
+        bcc     @valid
+        ldy     1,x                     ; FOBUF lives on the language card
+        cpy     #$D0
+        bcc     @bad
+        cmp     #$FF
+        bcs     @bad
+@valid: lda     0,x
         sta     D2PTR
         lda     1,x
         sta     D2PTR+1
         lda     2,x
-        and     #$0F
         tay
         lda     LOG2PHYS,y
         sta     D2SEC
@@ -79,6 +110,24 @@
         inx
         inx
         stx     XSAV
+        clc
+        rts
+@bad:   inx
+        inx
+        inx
+        inx
+        lda     #4
+        sta     0,x
+        lda     #0
+        sta     1,x
+        sec
+        rts
+
+        prim    "DWRITE", W_DWRITE, 0   ; track sector addr -- err
+        jsr     SectorArgs
+        bcc     :+
+        NEXT
+:
         lda     D2TRK                   ; the cache must not outlive a write
         cmp     TCTRK                   ; to the track it holds
         bne     :+
@@ -126,18 +175,24 @@ LOG2PHYS:
         prim    "TCACHE", W_TCACHE, 0   ; track --
         lda     0,x
         sta     D2TRK
+        ldy     1,x
         inx
         inx
         stx     XSAV
         lda     #$FF
         sta     TCTRK                   ; none, until it is all in
+        lda     D2TRK
+        cmp     #35
+        bcs     @nope
+        cpy     #0
+        bne     @nope
         ; The buffer is the first free page above the dictionary -- or above
         ; the kernel while the system is still compiling itself into the
         ; language card, when everything above the kernel is free.
-        lda     DPV+1
-        cmp     #$C0
-        bcc     :+
         lda     #>KERNEL_END
+        ldy     DPSWTCH
+        beq     :+
+        lda     DPV+1
 :       clc
         adc     #1
         cmp     #$B0                    ; 4K below the I/O page, or nothing
@@ -198,22 +253,10 @@ TCached:
         rts
 
         prim    "DREAD", W_DREAD, 0     ; track sector addr -- err
-        lda     0,x
-        sta     D2PTR
-        lda     1,x
-        sta     D2PTR+1
-        lda     2,x
-        and     #$0F
-        tay
-        lda     LOG2PHYS,y
-        sta     D2SEC
-        lda     4,x
-        sta     D2TRK
-        inx
-        inx
-        inx
-        inx
-        stx     XSAV
+        jsr     SectorArgs
+        bcc     :+
+        NEXT
+:
         jsr     TCached
         bcc     @disk
         lda     D2SEC                   ; from the cache: page TCBASE + sector

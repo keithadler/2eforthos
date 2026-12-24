@@ -51,30 +51,57 @@ LINENO:         .word 0
 
 ; Abort if the dictionary has run out of room.
 ;
-; Nothing used to check.  $C000-$CFFF is the only range that must never be
-; written -- everything below is main memory and everything above is the
-; language card -- and writing there is not a crash.  It throws soft
-; switches: it banks the card out from under the dictionary, flips the
-; display, selects a drive.  The machine ends up somewhere that cannot be
-; reasoned about from inside it, which is the one failure a system should
-; not have.
+; Validate the proposed one-past-end pointer, not just the starting
+; byte. The boot dictionary and user dictionary never share an arena.
 CheckDP:
+        clc
+        adc     DPV
+        sta     UTMP
         lda     DPV+1
-        cmp     #$C0
-        bcc     @ok
-        cmp     #$D0
-        bcs     @ok
+        adc     #0
+        bcs     DictFull
+        sta     UTMP+1
+CheckEnd:
+        lda     DPSWTCH
+        beq     @card
+        lda     UTMP
+        cmp     #<KERNEL_END
+        lda     UTMP+1
+        sbc     #>KERNEL_END
+        bcc     DictFull
+        lda     #0
+        cmp     UTMP
+        lda     #$C0
+        sbc     UTMP+1
+        bcc     DictFull
+        rts
+@card:  lda     UTMP+1
+        cmp     #>LCDICT
+        bcc     DictFull
+        lda     #<LCTOP
+        cmp     UTMP
+        lda     #>LCTOP
+        sbc     UTMP+1
+        bcc     DictFull
+        rts
+DictFull:
         lda     #<DICTFULL
+        ldy     #>DICTFULL
+AbortSource:
         sta     TMP2
-        lda     #>DICTFULL
-        sta     TMP2+1
+        sty     TMP2+1
+        lda     #0
+        sta     STATEV
+        sta     STATEV+1
+        sta     SRC+1
         jsr     PutStr
         ldx     #DSTACK_TOP
         jmp     Quit
-@ok:    rts
+
 
 ; Append the cell in TMP2 at DP.
 Comma:
+        lda     #2
         jsr     CheckDP
         lda     DPV
         sta     UTMP
@@ -98,8 +125,8 @@ Comma:
 ; Append the byte in A at DP.
 CComma:
         sta     UTMP2
+        lda     #1
         jsr     CheckDP
-        lda     UTMP2
         lda     DPV
         sta     UTMP
         lda     DPV+1
@@ -134,6 +161,10 @@ Unhide:
 ; hidden.  A new definition is the newest of its bucket, so it goes on the
 ; front -- the opposite of how BuildIndex fills them at cold start.
 CreateHeader:
+        lda     WORDLEN
+        clc
+        adc     #10                     ; links, flags, name, JSR and one cell
+        jsr     CheckDP
         jsr     HashName
         asl     a                       ; two bytes per bucket
         sta     NBKT
@@ -304,7 +335,13 @@ Refill:
         ldy     TIBLEN
         sta     TIB,y
         inc     TIBLEN
-        jsr     BumpSrc
+        bne     :+
+        ; A wrapped count would interpret the suffix as a new command.
+        lda     #<@tooLong
+        ldy     #>@tooLong
+        jmp     AbortSource
+@tooLong: .byte "LINE TOO LONG", $0D, 0
+:       jsr     BumpSrc
         jmp     @copy
 @eol:   jsr     BumpSrc
         rts
@@ -1102,13 +1139,17 @@ STKSTR: .byte   " STACK?", $0D, $00
         NEXT
 
         prim    "ALLOT", W_ALLOT, 0
-        jsr     CheckDP
         clc
         lda     DPV
         adc     0,x
-        sta     DPV
+        sta     UTMP
         lda     DPV+1
         adc     1,x
+        sta     UTMP+1
+        jsr     CheckEnd
+        lda     UTMP
+        sta     DPV
+        lda     UTMP+1
         sta     DPV+1
         inx
         inx

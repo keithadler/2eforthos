@@ -201,9 +201,8 @@
         prim    "UNUSED", W_UNUSED, 0   ; -- u
         dex
         dex
-        lda     DPV+1
-        cmp     #$C0
-        bcs     @card
+        lda     DPSWTCH
+        beq     @card
         sec
         lda     #$00
         sbc     DPV

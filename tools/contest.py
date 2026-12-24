@@ -487,6 +487,219 @@ TESTS = {
     stack 5
 """,
 
+"sector-guards": """
+    type $0D00 256 90 FILL
+    type 17 16 $0D00 DREAD 17 256 $0D00 DREAD 35 0 $0D00 DREAD
+    stack 4 4 4
+    mem 0D00 90
+    clear
+    type 34 16 $0D00 DWRITE 256 1 $0D00 DWRITE 17 0 $BF01 DREAD
+    stack 4 4 4
+    clear
+    type 17 TCACHE 17 0 $BF00 DREAD $BF01 C@
+    wait 600
+    stack 17 0
+    clear
+    type 273 TCACHE 17 0 $0D00 DREAD
+    wait 600
+    stack 0
+    mem 0D01 17
+""",
+
+"dictionary-edges": """
+    type VARIABLE ORIG HERE ORIG !
+    type HERE NEGATE ALLOT
+    type HERE ORIG @ =
+    stack -1
+    clear
+    type UNUSED 1+ ALLOT
+    type HERE ORIG @ =
+    stack -1
+    clear
+    type HERE $200 + 256 77 FILL UNUSED 1- ALLOT
+    type 123 ,
+    type UNUSED
+    stack 1
+    clear
+    type VARIABLE NOFIT
+    type UNUSED
+    stack 1
+    clear
+    type 90 C, UNUSED $BFFF C@
+    stack 90 0
+    clear
+    type 17 TCACHE ORIG @ $200 + C@
+    wait 600
+    stack 77
+    clear
+    type 12 C,
+    type UNUSED $BFFF C@
+    stack 90 0
+    clear
+    type -512 ALLOT 21 2 *
+    stack 42
+""",
+
+"full-disk": """
+    drive 2
+    wait 900
+    rebase
+    type VARIABLE WAS NFREE @ WAS !
+    type $2000 WAS @ 256 * SAVE
+    type NOFIT
+    wait 3000
+    files 0
+    type FREE WAS @ =
+    stack -1
+    clear
+    type $2000 WAS @ 1- 256 * SAVE
+    type FIT
+    wait 3000
+    files 1
+    type FREE
+    stack 0
+    clear
+    loadwith FIT DEL
+    wait 1500
+    files 0
+    type FREE WAS @ =
+    stack -1
+""",
+
+"binary-edges": """
+    type $BF04 253 BSAVE
+    type OVERRUN
+    wait 600
+    files 0
+    type $2000 253 90 FILL $2000 253 BSAVE
+    type EDGE
+    wait 1500
+    files 1
+    type 55 $BFFF C! NFILE @ 1- $BF04 BLOAD $BFFF C@
+    wait 900
+    stack 55 0
+    clear
+    type NFILE @ 1- $BF03 BLOAD
+    wait 900
+    stack 253
+    mem BF03 90
+    mem BFFF 90
+    clear
+    type 42 $0EFD C! NFILE @ 1- $0E00 BLOAD
+    wait 900
+    stack 253
+    mem 0EFC 90
+    mem 0EFD 42
+""",
+
+"load-boundary": """
+    type INIT
+    wait 4800
+    filesabs 0
+    type VARIABLE BEFORE $4000 C@ BEFORE !
+    type $2000 8192 32 FILL S" 789 " $2000 SWAP MOVE
+    type $2000 8192 SAVE
+    type BIG
+    wait 4800
+    filesabs 1
+    type 0 LOAD
+    wait 4800
+    depth 0
+    type $4000 C@ BEFORE @ = 2 3 +
+    stack 5 -1
+    clear
+    type : BREAKS 63 0 DO 13 I 128 * $207F + C! LOOP ;
+    type BREAKS $2000 8191 SAVE
+    type JUSTFIT
+    wait 4800
+    filesabs 2
+    type 1 LOAD
+    wait 4800
+    type $4000 C@ BEFORE @ =
+    stack -1 789
+""",
+
+# With an 8-bit counter a wrapped line used to run the trailing 999.
+"source-line": """
+    type $2000 256 32 FILL S" 999" $2100 SWAP MOVE
+    type $2000 259 SAVE
+    type LONG
+    wait 1500
+    type NFILE @ 1- LOAD
+    wait 1200
+    depth 0
+    type 6 7 *
+    stack 42
+""",
+
+"multi-list": """
+    type RAMDISK
+    wait 4800
+    type 3 DRIVE
+    wait 2400
+    type : COUNTSEC 0 BEGIN FONEXT WHILE 1+ REPEAT ;
+    type $2000 31233 BSAVE
+    type MULTI
+    wait 9000
+    filesabs 1
+    type FREE
+    stack 403
+    clear
+    type 0 FOPEN DROP COUNTSEC FCLOSE
+    wait 6000
+    stack 123
+    clear
+    type 0 DEL
+    wait 3000
+    filesabs 0
+    type FREE
+    stack 528
+""",
+
+"catalog-cycle": """
+    type 17 15 SECBUF RD DROP 17 SECBUF 1+ C! 15 SECBUF 2 + C!
+    type 17 15 SECBUF WR DROP DSETTLE CATLOAD
+    wait 1800
+    filesabs 0
+    type CAT 6 7 *
+    stack 42
+""",
+
+"cache-write": """
+    type 2 DRVSEL 23 TCACHE
+    wait 600
+    type $0D00 256 165 FILL 23 9 $0D00 DWRITE
+    wait 600
+    stack 0
+    clear
+    type 0 DSEEK 23 9 $0E00 DREAD
+    wait 600
+    stack 0
+    mem 0E00 165
+    mem 0EFF 165
+""",
+
+"list-cycle": """
+    type S" ONE" SAVE
+    type LOOP
+    wait 1500
+    files 1
+    type VARIABLE WAS FREE WAS !
+    type NFILE @ 1- FOPEN DROP FOT @ TSBUF 1+ C! FOS @ TSBUF 2 + C!
+    type FOT @ FOS @ TSBUF WR DROP FCLOSE
+    wait 900
+    type NFILE @ 1- DEL
+    wait 1800
+    files 1
+    type FREE WAS @ = DERR @
+    stack 0 -1
+    clear
+    type : WALK BEGIN FONEXT WHILE REPEAT ;
+    type NFILE @ 1- FOPEN DROP WALK FOOK @
+    wait 1800
+    stack 0
+""",
+
 # A sector that is neither 0 nor 15, so the DOS-to-physical translation has
 # to be right in both directions.  The tests run on a scratch copy of the
 # image, so writing to it is safe.
@@ -1387,7 +1600,7 @@ TESTS = {
     clear
     type FREE
     wait 600
-    stack 542
+    stack 526
     clear
     type 1 DRIVE
     wait 900
@@ -3621,6 +3834,91 @@ TESTS = {
 }
 
 
+# Destructive media exercise. Never run on a mounted user image. Each
+# batch gets a private drive 2 copy and covers seven complete tracks.
+# Read in reverse logical order after a seek, and compare every byte.
+def sector_sweep(first):
+    return f"""
+    wait 300
+    type 2 DRVSEL
+    type VARIABLE ERRORS VARIABLE SEED VARIABLE CHECKED
+    type : FAIL? IF 1 ERRORS +! THEN ;
+    type : PATTERN SEED @ + DUP 3 RSHIFT XOR 255 AND ;
+    type : PREP 256 0 DO I PATTERN $0D00 I + C! LOOP ;
+    type : CHECKDATA 256 0 DO $0E00 I + C@ I PATTERN <> FAIL? LOOP 1 CHECKED +! ;
+    type : START-T 16 * + SEED ! ;
+    type : PUT-T 16 0 DO I OVER START-T PREP DUP I $0D00 DWRITE FAIL? LOOP DROP ;
+    type : GET-T 16 0 DO 15 I - OVER START-T DUP 15 I - $0E00 DREAD FAIL? CHECKDATA LOOP DROP ;
+    type : SWEEP {first+7} {first} DO I PUT-T LOOP {first+7} {first} DO {first*2+6} I - GET-T LOOP ;
+    type SWEEP
+    wait 18200
+    depth 0
+    type ERRORS @ CHECKED @
+    stack 112 0
+    """
+
+
+for first_track in range(0, 35, 7):
+    TESTS[f"sweep-{first_track:02d}"] = sector_sweep(first_track)
+
+
+# Interrupt a one-sector save at each write in turn. The last failure
+# leaves two sectors reserved, but no catalog entry pointing to free space.
+TESTS["write-faults"] = """
+    type RAMDISK
+    wait 4800
+    type 3 DRIVE
+    wait 2400
+    type VARIABLE CUT
+    type : FAULT -1 CUT +! CUT @ IF AWR ELSE 2DROP DROP 0 THEN ;
+    type ' FAULT 'AWR !
+""" + "".join(f"""
+    type {cut} CUT ! S" 123" SAVE
+    type CUT{cut}
+    wait 900
+    type CATLOAD FREE CUT @
+    wait 300
+    filesabs 0
+    stack 0 {528 if cut < 4 else 526}
+    clear
+""" for cut in range(1, 5)) + """
+    type ' AWR 'AWR ! S" 456" SAVE
+    type GOOD
+    wait 900
+    filesabs 1
+    type 0 LOAD
+    wait 600
+    stack 456
+"""
+
+TESTS["catalog-limit"] = """
+    type RAMDISK
+    wait 4800
+    type 3 DRIVE
+    wait 2400
+""" + "".join(f"""
+    type S" 1" SAVE
+    type F{i}
+    wait 120
+""" for i in range(61)) + """
+    wait 900
+    filesabs 60
+    type FREE S" F60" FINDF
+    stack -1 408
+    clear
+    type 31 DEL
+    wait 600
+    filesabs 59
+    type S" 987" SAVE
+    type REUSED
+    wait 900
+    filesabs 60
+    type FREE S" REUSED" FINDF LOAD
+    wait 600
+    stack 987 408
+"""
+
+
 def run(name, script, keep_shots=False):
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
         work = pathlib.Path(tmp)
@@ -3635,7 +3933,28 @@ def run(name, script, keep_shots=False):
         shots = work / "shots"
         if keep_shots or name.startswith("shot-"):
             shots = ROOT / "shots"
-        return run_machine(name, script, work, shots)
+        passed, failed = run_machine(name, script, work, shots)
+        if name.startswith("sweep-") and not failed:
+            # Check the flushed DOS-order image independently. Matching
+            # mistakes in DWRITE and DREAD could pass an in-guest round trip.
+            first = int(name.split("-")[1]) * 16
+            expected = bytearray((ROOT / "build/programs.dsk").read_bytes())
+            for sector in range(first, first + 7 * 16):
+                start = sector * 256
+                expected[start:start + 256] = bytes(
+                    (n ^ (n >> 3)) & 255 for n in range(sector, sector + 256)
+                )
+            actual = (work / "programs.dsk").read_bytes()
+            if actual != expected:
+                offset = next((i for i, (a, b) in enumerate(zip(actual, expected))
+                               if a != b), min(len(actual), len(expected)))
+                track, sector = divmod(offset // 256, 16)
+                print(f"  FAIL {name} disk image at track {track}, sector {sector}, byte {offset % 256}")
+                failed += 1
+            else:
+                print(f"  PASS {name} DOS-order image and untouched tracks")
+                passed += 1
+        return passed, failed
 
 
 def run_machine(name, script, work, shots):
@@ -3677,7 +3996,9 @@ def run_machine(name, script, work, shots):
         # scales it up.
         *(["-snapsize", os.environ["SNAPSIZE"], "-snapview", "internal"]
           if os.environ.get("SNAPSIZE") else []),
-        "-nothrottle", "-seconds_to_run", "480", "-autoboot_delay", "0",
+        # Filling the catalog takes 61 interactive saves and catalog scans.
+        "-nothrottle", "-seconds_to_run", "1200" if name == "catalog-limit" else "480",
+        "-autoboot_delay", "0",
         "-autoboot_script", str(ROOT / "tools" / "contest.lua"),
         "-snapshot_directory", str(shots),
     ]

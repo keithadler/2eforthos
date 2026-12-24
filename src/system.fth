@@ -211,12 +211,19 @@ VARIABLE NFILE VARIABLE NFREE VARIABLE CTRK VARIABLE CSEC VARIABLE ESRC
 \ The whole of track 17 is read once, up front, and the sector reads below
 \ are served from that: fifteen reads that each waited a revolution became
 \ one that takes two.  The cache lives only for this word -- see TCACHE.
-: CATLOAD 0 NFILE !
+\ Catalog links must stay on track 17. A visited bit catches loops.
+VARIABLE CSEEN
+: BADLINK 4 DERR ! DISKERR ;
+: CATLINK CTRK @ 17 = CSEC @ 1 16 WITHIN AND IF
+  1 CSEC @ LSHIFT DUP CSEEN @ AND 0= IF CSEEN @ OR CSEEN ! -1 EXIT THEN DROP
+  THEN 0 ;
+: CATLOAD 0 NFILE ! 0 CSEEN !
   DRV @ 3 < IF 17 TCACHE THEN
   17 0 SECBUF RD 0= IF DISKERR TCDROP EXIT THEN
   SECBUF 1+ C@ CTRK !  SECBUF 2 + C@ CSEC !
   BEGIN CTRK @ WHILE
-    CTRK @ CSEC @ SECBUF RD 0= IF DISKERR 0 CTRK ! ELSE
+    CATLINK 0= IF BADLINK TCDROP 0 NFILE ! EXIT THEN
+    CTRK @ CSEC @ SECBUF RD 0= IF DISKERR 0 NFILE ! 0 CTRK ! ELSE
       7 0 DO SECBUF 11 + I 35 * +
         DUP C@ 0= IF DROP ELSE
         DUP C@ 255 = IF DROP ELSE CATADD THEN THEN LOOP
@@ -225,10 +232,11 @@ VARIABLE NFILE VARIABLE NFREE VARIABLE CTRK VARIABLE CSEC VARIABLE ESRC
   REPEAT TCDROP ;
 
 \ free sectors, counted out of the VTOC's four-byte-per-track bitmap
+: FIRSTTRACK DRV @ 1 = IF SRCEND 1+ ELSE 1 THEN ;
 : BITS 0 SWAP 8 0 DO DUP 1 AND ROT + SWAP 2/ LOOP DROP ;
 : FREE 17 0 SECBUF RD 0= IF DISKERR 0 EXIT THEN 0
-  35 0 DO SECBUF 56 + I 4 * +
-    DUP C@ BITS SWAP 1+ C@ BITS + + LOOP ;
+  35 FIRSTTRACK DO I 17 <> IF SECBUF 56 + I 4 * +
+    DUP C@ BITS SWAP 1+ C@ BITS + + THEN LOOP ;
 
 \ Three drives.  Drive 1 is the system's own disk; drive 2 the Programs
 \ disk, all free space and no kernel underneath it -- where anything big
@@ -236,10 +244,11 @@ VARIABLE NFILE VARIABLE NFREE VARIABLE CTRK VARIABLE CSEC VARIABLE ESRC
 \ has been loaded to run it.  Switching selects the drive and reloads the
 \ catalog, so CAT, LOAD and the file commands all mean the new disk from
 \ here on.
+: SEL DUP DRV ! 3 < IF DRV @ DRVSEL THEN ;
 : DRIVE ( n -- )
   DUP 1 < OVER 3 > OR IF DROP ." 1 2 OR 3" CR EXIT THEN
   DUP 3 = 'ARD @ 0= AND IF DROP ." TYPE RAMDISK FIRST" CR EXIT THEN
-  DUP DRV !  3 < IF DRV @ DRVSEL THEN
+  SEL
   DRV @ 3 = IF 'D3F @ EXECUTE THEN
   CATLOAD FREE NFREE !
   ." DRIVE " DRV @ . NFILE @ . ." FILES " NFREE @ . ." FREE" CR ;
@@ -276,14 +285,9 @@ VARIABLE FFA VARIABLE FFL VARIABLE FFI
   DUP CATENT 6 + 30 TYPE SPACE
   DUP CATENT C@ FTYPE EMIT SPACE
   CATENT 1+ C@ 3 .R ;
-\ A paging CAT was tried and taken out again: pausing inside the loop
-\ made CAT restart from its header instead of resuming, over and over,
-\ and a catalog that can loop is worse than one that scrolls.  The list
-\ needs paging -- the Programs disk is 28 files -- but it needs it done
-\ properly, outside the DO loop that prints it.
 : CAT
   ."  #  NAME                           T SIZ" CR
-  NFILE @ 0 DO I .ENT CR LOOP
+  NFILE @ 0 ?DO I .ENT CR LOOP
   NFREE @ . ." SECTORS FREE" CR ;
 
 \ --- the file commands -----------------------------------------------------
@@ -312,16 +316,19 @@ VARIABLE FA
 \ A DO LOOP always runs once, so a zero shift count needs guarding.
 : 1<< 1 SWAP DUP 0> IF 0 DO 2* LOOP ELSE DROP THEN ;
 
-\ Mark one sector free in the VTOC image held in VTOCBUF.  Four bytes per
-\ track: byte 0 covers sectors 15-8, byte 1 covers 7-0, a set bit means free.
-VARIABLE FT VARIABLE FS VARIABLE FB
-: FREESEC FS ! FT !
-  FT @ 4 * 56 + VTOCBUF + FB !
-  FS @ 8 < IF
-    FB @ 1+ DUP C@ FS @ 1<< OR SWAP C!
-  ELSE
-    FB @ DUP C@ FS @ 8 - 1<< OR SWAP C!
-  THEN ;
+\ A set bit in the VTOC bitmap means free.  Four bytes per track: byte 0
+\ covers sectors 15-8 and byte 1 covers 7-0, which is why the byte to touch
+\ depends on which half the sector is in.
+VARIABLE QT VARIABLE QS VARIABLE QB
+: QADDR QT @ 4 * 56 + VTOCBUF + QS @ 8 < IF 1+ THEN QB ! ;
+: QBIT QS @ 8 < IF QS @ ELSE QS @ 8 - THEN 1<< ;
+: SFREE? QS ! QT ! QADDR QB @ C@ QBIT AND 0<> ;
+: STAKE QS ! QT ! QADDR QB @ DUP C@ QBIT INVERT AND SWAP C! ;
+
+: DATA? OVER FIRSTTRACK 35 WITHIN 2 PICK 17 <> AND OVER 16 U< AND ;
+\ An already free sector also detects a repeated or cyclic list.
+: FREESEC DATA? 0= IF BADLINK ABORT THEN
+  SFREE? IF BADLINK ABORT THEN QB @ DUP C@ QBIT OR SWAP C! ;
 
 \ Walk a file's track/sector list, freeing every data sector it names and
 \ then the list sectors themselves.  Track 0 holds the boot sector and is
@@ -329,7 +336,7 @@ VARIABLE FT VARIABLE FS VARIABLE FB
 VARIABLE TLT VARIABLE TLS
 : FREEFILE TLS ! TLT !
   BEGIN TLT @ WHILE
-    TLT @ TLS @ TSBUF RD 0= IF DISKERR 0 TLT ! ELSE
+    TLT @ TLS @ DATA? 0= IF BADLINK ABORT THEN TSBUF RD 0= IF DISKERR ABORT ELSE
       122 0 DO TSBUF 12 + I 2* +
         DUP C@ 0= IF DROP ELSE
         DUP C@ SWAP 1+ C@ FREESEC THEN LOOP
@@ -374,51 +381,38 @@ VARIABLE NADR VARIABLE NLEN VARIABLE NDST
 \ the data sectors, which are harmless on their own -- an interrupted save
 \ leaks sectors rather than corrupting the catalog.
 
-\ A set bit in the VTOC bitmap means free.  Four bytes per track: byte 0
-\ covers sectors 15-8 and byte 1 covers 7-0, which is why the byte to touch
-\ depends on which half the sector is in.
-VARIABLE QT VARIABLE QS VARIABLE QB
-: QADDR QT @ 4 * 56 + VTOCBUF + QS @ 8 < IF 1+ THEN QB ! ;
-: QBIT QS @ 8 < IF QS @ ELSE QS @ 8 - THEN 1<< ;
-: SFREE? QS ! QT ! QADDR QB @ C@ QBIT AND 0<> ;
-: STAKE QS ! QT ! QADDR QB @ DUP C@ QBIT INVERT AND SWAP C! ;
-
-\ Track 0 is the boot loader and 1 and 2 are the kernel; 17 is the catalog
-\ and is already marked used.  Searching from 3 keeps a new file off the
-\ tracks the machine needs to start at all, whatever the bitmap says.
-\
-\ NEXTT remembers where the last allocation landed, and the search resumes
-\ there -- the same trick DOS used.  Without it every sector of a file
-\ re-walked all the reserved tracks bit by bit in interpreted Forth, and a
-\ sixty-five sector picture spent most of a minute allocating rather than
-\ writing.  If nothing is free from NEXTT on, one full scan from 3 catches
-\ whatever a deletion has given back.
+\ Skip the boot tracks even on a disk with a damaged bitmap.
 VARIABLE ALT VARIABLE ALS VARIABLE NEXTT  3 NEXTT !
 : (ALLOC) ( from -- )
   -1 ALT !
-  35 SWAP DO
+  35 SWAP FIRSTTRACK MAX DO
+    I 17 <> IF
     16 0 DO J I SFREE? IF J ALT ! I ALS ! LEAVE THEN LOOP
-    ALT @ 0< 0= IF LEAVE THEN
+    ALT @ 0< 0= IF LEAVE THEN THEN
   LOOP ;
 : ALLOC ( -- t s )
   NEXTT @ (ALLOC)
-  ALT @ 0< IF 3 (ALLOC) THEN
+  ALT @ 0< IF 1 (ALLOC) THEN
   ALT @ 0< IF -1 -1 EXIT THEN
   ALT @ NEXTT !
   ALT @ ALS @ 2DUP STAKE ;
 
-\ The track/sector list: bytes 1 and 2 point at the next list sector, and
-\ from byte 12 on it is pairs of track and sector, 122 of them.
+\ Allocation is private until the VTOC is committed. On any early
+\ failure, the next operation reloads it from disk.
+: FULL ." DISK FULL" CR ABORT ;
+: NEEDSEC ALLOC OVER 0< IF FULL THEN ;
+: MUSTWR WR 0= IF DISKERR ABORT THEN ;
 VARIABLE TT VARIABLE TS VARIABLE TN VARIABLE WCNT
 VARIABLE FTT VARIABLE FTS
 : TSCLR TSBUF 256 0 FILL 0 TN ! ;
-: TSFLUSH TT @ TS @ TSBUF WR 0= IF DISKERR THEN ;
+: TSFLUSH TT @ TS @ TSBUF MUSTWR ;
 : TSPUT ( t s -- ) TSBUF 12 + TN @ 2* + TUCK 1+ C! C! 1 TN +! ;
-: NEWTS ALLOC
+: NEWTS NEEDSEC
   TT @ 0< 0= IF
     2DUP TSBUF 2 + C! TSBUF 1+ C!
     TSFLUSH THEN
   TSCLR
+  WCNT @ IF 122 TSBUF 5 + ! THEN
   TS ! TT !
   1 WCNT +! ;
 
@@ -438,12 +432,12 @@ VARIABLE WT VARIABLE WHDRN VARIABLE WNL VARIABLE WNA
   THEN ;
 : WDATA
   0 WI !
-  BEGIN WI @ WLT @ < WHILE
+  BEGIN WI @ WLT @ U< WHILE
     TN @ 122 = IF NEWTS THEN
-    ALLOC OVER 0< IF 2DROP EXIT THEN
+    NEEDSEC
     2DUP TSPUT
     WFILL
-    SECBUF WR 0= IF DISKERR EXIT THEN
+    SECBUF MUSTWR
     1 WCNT +!
     256 WI +!
   REPEAT ;
@@ -453,10 +447,11 @@ VARIABLE WT VARIABLE WHDRN VARIABLE WNL VARIABLE WNA
 \ filled in and written straight back.
 VARIABLE CATE VARIABLE FT2 VARIABLE FS2
 : FINDENT
-  0 CATE !
+  0 CATE ! 0 CSEEN !
   17 0 SECBUF RD 0= IF DISKERR 0 EXIT THEN
   SECBUF 1+ C@ CTRK ! SECBUF 2 + C@ CSEC !
   BEGIN CTRK @ WHILE
+    CATLINK 0= IF 0 EXIT THEN
     CTRK @ FT2 ! CSEC @ FS2 !
     CTRK @ CSEC @ SECBUF RD 0= IF DISKERR 0 CTRK ! 0 CATE ! ELSE
     7 0 DO
@@ -476,25 +471,26 @@ VARIABLE CATE VARIABLE FT2 VARIABLE FS2
   WNL @ 0 DO WNAME I + C@ 128 OR CATE @ 3 + I + C! LOOP
   WCNT @ 255 AND CATE @ 33 + C!
   WCNT @ 8 RSHIFT CATE @ 34 + C!
-  FT2 @ FS2 @ SECBUF WR 0= IF DISKERR THEN ;
+  FT2 @ FS2 @ SECBUF MUSTWR ;
 
 : WRITEF ( addr len -- )
   WL ! WA !
   WL @ WHDRN @ + WLT !
   ." NAME? " ASKLN WNL ! WNA !
   WNL @ 0= IF EXIT THEN
+  WL @ 32764 U< 0= NFILE @ 60 < 0= OR IF FULL THEN
+  WA @ $C000 U< 0= WL @ $C000 WA @ - U> OR IF BADLINK ABORT THEN
   WNL @ 30 > IF 30 WNL ! THEN
   WNA @ WNAME WNL @ MOVE
   17 0 VTOCBUF RD 0= IF DISKERR EXIT THEN
   0 WCNT ! -1 TT ! -1 TS !
   NEWTS
-  TT @ 0< IF ." DISK FULL" CR EXIT THEN
   TT @ FTT ! TS @ FTS !
   WDATA
   TSFLUSH
   FINDENT 0= IF ." CATALOG FULL" CR EXIT THEN
+  17 0 VTOCBUF MUSTWR
   PUTENT
-  17 0 VTOCBUF WR 0= IF DISKERR EXIT THEN
   CATLOAD FREE NFREE ! ;
 
 : SAVE ( addr len -- ) 0 WT ! 0 WHDRN ! WRITEF ;
@@ -525,30 +521,35 @@ VARIABLE FOI                       \ which pair in it comes next
 VARIABLE FOP                       \ position within FOBUF
 VARIABLE FOOK VARIABLE FOEOF
 
+VARIABLE LISTS
+: NEXTLIST FOT @ FOS @ DATA? LISTS @ 0> AND IF
+    -1 LISTS +! TSBUF RD IF 0 FOI ! -1 EXIT THEN
+  ELSE 2DROP 4 DERR ! THEN DISKERR 0 FOOK ! 0 ;
 : FONEXT ( -- ok )                 \ pull the next data sector into FOBUF
   BEGIN
     FOT @ 0= IF 0 EXIT THEN
     FOI @ 122 < IF
       TSBUF 12 + FOI @ 2* +  1 FOI +!
       DUP C@ IF                    \ a used slot: read it
-        DUP C@ SWAP 1+ C@ FOBUF RD 0= IF DISKERR 0 EXIT THEN
+        DUP C@ SWAP 1+ C@ DATA? IF FOBUF RD ELSE 2DROP 4 DERR ! 0 THEN
+        0= IF DISKERR 0 FOOK ! 0 EXIT THEN
         0 FOP ! -1 EXIT
       ELSE DROP THEN               \ an empty one: keep looking
     ELSE                           \ this list is used up; is there another?
       TSBUF 1+ C@ TSBUF 2 + C@ FOS ! FOT !
       FOT @ IF
-        FOT @ FOS @ TSBUF RD 0= IF DISKERR 0 EXIT THEN
-        0 FOI !
+        NEXTLIST 0= IF 0 EXIT THEN
       THEN
     THEN
   AGAIN ;
 
 : FOPEN ( n -- ok )
+  0 FOOK !
   FPICK 0= IF 0 EXIT THEN
   FSEC SECBUF RD 0= IF DISKERR 0 EXIT THEN
   FENTRY DUP C@ SWAP 1+ C@ FOS ! FOT !
-  FOT @ FOS @ TSBUF RD 0= IF DISKERR 0 EXIT THEN
-  0 FOI !  256 FOP !               \ forces the first read
+  5 LISTS ! NEXTLIST 0= IF 0 EXIT THEN
+  256 FOP !               \ forces the first read
   0 FOEOF !  -1 FOOK !  -1 ;
 
 : FGETC ( -- c | -1 )
@@ -600,7 +601,7 @@ VARIABLE DGA VARIABLE DGN VARIABLE DGC VARIABLE DGE
 \ is already there.  This lays down a VTOC and an empty catalog chain on top
 \ of one, which is what INIT does once the format is done.
 \
-\ Tracks 0-10 and 17 are marked used, because that is where this system keeps
+\ Boot tracks and track 17 are marked used, because that is where this system keeps
 \ its boot sector, its kernel and its own source.  INIT on the disk you
 \ booted from will therefore leave the machine bootable and lose only the
 \ files.
@@ -618,10 +619,8 @@ VARIABLE IVT
   18 VTOCBUF $30 + C!  1 VTOCBUF $31 + C!
   35 VTOCBUF $34 + C!  16 VTOCBUF $35 + C!
   0 VTOCBUF $36 + C!  1 VTOCBUF $37 + C!
-  35 0 DO I IBITS LOOP
-  \ the kernel and its source live only on the disk the machine boots
-  \ from; formatting the Programs disk gives those thirteen tracks back
-  DRV @ 1 = IF SRCEND 1+ 0 DO I IUSED LOOP THEN
+  \ Track zero marks an unused pair even on a non-bootable disk.
+  35 FIRSTTRACK DO I IBITS LOOP
   17 IUSED
   17 0 VTOCBUF WR 0= IF DISKERR EXIT THEN
   15 0 DO
@@ -633,51 +632,20 @@ VARIABLE IVT
   LOOP
   CATLOAD FREE NFREE ! ;
 
-\ --- loading source from the disk -----------------------------------------
-\ The text goes on hi-res page 1: eight kilobytes that the dictionary cannot
-\ reach and that nothing else wants while source is being read.  Reading a
-\ file therefore costs no dictionary at all, which matters -- the definitions
-\ the file makes have to fit somewhere.  Turning the graphics screen on while
-\ a file is still being read would overwrite what is left of it.
-\
-\ SRC is the kernel's own source pointer: the outer interpreter already reads
-\ lines from there in preference to the keyboard and drops back to the
-\ keyboard at the first zero byte, which is exactly what loading a file needs.
-\ One file at a time -- a load inside a load would move the ground under the
-\ first one.
+\ LOAD shares FOPEN's sector iterator. Reserve a terminator inside the
+\ graphics page even when the last source sector is entirely full.
 $CE CONSTANT 'SRC  $2000 CONSTANT LDBUF  $4000 CONSTANT LDTOP
-VARIABLE LT VARIABLE LS VARIABLE LP VARIABLE LBUF
-\ Where the sector walk must stop.  Source goes on hi-res page 1 and must
-\ not run past it; a binary goes wherever it was asked for, and is only
-\ stopped by the top of memory.  One walk, two ceilings.
-VARIABLE LTOP
-: LSECS ( t s -- ) LS ! LT !
-  MAINBANK              \ the buffer is on hi-res page 1, which follows PAGE2
-                        \ while 80STORE is set -- and the console's firmware
-                        \ moves PAGE2 every time it prints a character
-  BEGIN LT @ WHILE
-    LT @ LS @ TSBUF RD 0= IF DISKERR 0 LT ! ELSE
-      122 0 DO TSBUF 12 + I 2* +
-        DUP C@ 0= IF DROP ELSE
-          LP @ LTOP @ U< IF     \ unsigned: these are addresses, not numbers
-            DUP C@ SWAP 1+ C@ LP @ RD 0= IF DISKERR THEN  256 LP +!
-          ELSE DROP THEN
-        THEN LOOP
-      TSBUF 1+ C@ TSBUF 2 + C@ LS ! LT !
-    THEN
-  REPEAT
-  0 LP @ C! ;
-
-: LNORM LBUF @ BEGIN DUP C@ ?DUP WHILE 127 AND OVER C! 1+ REPEAT DROP ;
-
-: LOAD ( n -- ) FPICK 0= IF EXIT THEN
-  0 LINE# !                             \ so an error can say where it was
-  FSEC SECBUF RD 0= IF DISKERR EXIT THEN
-  LDTOP LTOP !
-  LDBUF DUP LBUF ! LP !
-  FENTRY DUP C@ SWAP 1+ C@ LSECS
-  LNORM
-  LBUF @ 'SRC ! ;
+: LOAD ( n -- )
+  FOPEN 0= IF EXIT THEN
+  0 LINE# ! LDBUF MAINBANK
+  BEGIN FONEXT WHILE
+    DUP LDTOP = IF DROP FCLOSE ." SOURCE FULL" CR EXIT THEN
+    FOBUF OVER 256 MOVE 256 +
+  REPEAT FOOK @ 0= IF DROP EXIT THEN FCLOSE
+  DUP LDTOP = IF 1- DUP C@ IF DROP ." SOURCE FULL" CR EXIT THEN THEN
+  0 SWAP C!
+  LDBUF BEGIN DUP C@ ?DUP WHILE 127 AND OVER C! 1+ REPEAT DROP
+  LDBUF 'SRC ! ;
 
 \ --- words as commands ------------------------------------------------------
 \ A word the interpreter cannot find is offered here before it becomes a
@@ -703,21 +671,6 @@ VARIABLE FQI VARIABLE FQF VARIABLE FQD VARIABLE FQN
   FQN @ IF -1 S>F F* THEN ;
 : F#ON ['] (F#) 'F# ! ;  F#ON
 
-\ --- the old note, kept because the reason still matters -------------------
-\ 3.14159 at the prompt was written, worked, and had to come out again.
-\ The parser is Forth, so it compiled into the language card, and the card
-\ had a few hundred bytes left: adding it put LATEST at $FF44, and a
-\ dictionary that close to its ceiling stopped being a dictionary --
-\ words as ordinary as / and MOD went missing and */ ran into the
-\ monitor.  The guard in CheckDP catches DP crossing $FFF0, but the
-\ damage here arrives before that, in the pressure a nearly-full card
-\ puts on everything compiled after it.
-\
-\ The feature is right and the place is wrong.  It belongs in the
-\ kernel's own Number routine, in assembly, in main memory -- which is
-\ affordable only once PICSAVE stops needing sixteen contiguous
-\ kilobytes.  Until then S>F is how you make a float.
-
 VARIABLE NFL VARIABLE NFA VARIABLE NFD
 VARIABLE NF2NO                          \ drive 2 already failed to answer
 : AUTOLOAD ( addr len -- f )
@@ -729,7 +682,7 @@ VARIABLE NF2NO                          \ drive 2 already failed to answer
   46 PAD NFL @ + C!  70 PAD NFL @ 1+ + C!
   84 PAD NFL @ 2 + + C!  72 PAD NFL @ 3 + + C!
   DRV @ NFD !
-  NFD @ 1 <> IF 1 DRVSEL CATLOAD THEN
+  NFD @ 1 <> IF 1 SEL CATLOAD THEN
   PAD NFL @ 4 + FINDF
   \ not a tool on the system disk?  perhaps a program on drive 2 --
   \ which is where PAINT, WRITE and their kind live, beside the space
@@ -738,22 +691,27 @@ VARIABLE NF2NO                          \ drive 2 already failed to answer
   \ time -- so the first failure to read a catalog there is remembered,
   \ and drive 2 is not asked again until reboot.
   DUP 0< NF2NO @ 0= AND IF
-    DROP 2 DRVSEL CATLOAD
+    DROP 2 SEL CATLOAD
     NFILE @ 0= IF -1 NF2NO ! THEN
     PAD NFL @ 4 + FINDF THEN
   DUP 0< IF DROP 0 ELSE LOAD -1 THEN
-  NFD @ DRVSEL CATLOAD FREE NFREE ! ;
+  NFD @ SEL CATLOAD FREE NFREE ! ;
 
-\ BLOAD reads a binary file to wherever you ask, steps the four-byte header
-\ off the front, and hands back the length that header claims.
-VARIABLE BLA
-: BLOAD ( n addr -- len ) BLA ! FPICK 0= IF 0 EXIT THEN
-  FSEC SECBUF RD 0= IF DISKERR 0 EXIT THEN
-  $BF00 LTOP !
-  BLA @ LP !
-  FENTRY DUP C@ SWAP 1+ C@ LSECS
-  BLA @ 2 + @
-  BLA @ 4 + BLA @ ROT DUP >R MOVE R> ;
+\ Read the DOS header before touching the destination. Only payload
+\ bytes are copied, never the header or padding of the last sector.
+: BLOAD ( n addr -- len )
+  SWAP FOPEN 0= IF DROP 0 EXIT THEN
+  FA @ C@ 127 AND 4 <> IF DROP FCLOSE 0 EXIT THEN
+  FONEXT 0= IF DROP FCLOSE 0 EXIT THEN
+  FOBUF 2 + @
+  DUP 0< 2 PICK $C000 U< 0= OR OVER $C000 4 PICK - U> OR IF 2DROP FCLOSE 0 EXIT THEN
+  DUP >R 4 FOP !
+  BEGIN DUP WHILE
+    256 FOP @ - OVER MIN >R
+    FOBUF FOP @ + 2 PICK R@ MOVE
+    R@ - SWAP R> + SWAP
+    DUP IF FONEXT 0= IF 2DROP R> DROP FCLOSE 0 EXIT THEN THEN
+  REPEAT 2DROP FCLOSE R> ;
 
 \ --- precompiled overlays --------------------------------------------------
 \ Compiling a library from source costs a token lookup per word; the same
@@ -786,6 +744,7 @@ VARIABLE MKBASE VARIABLE MKLATEST
   MKBASE @ HERE OVER - BSAVE ;
 : LOADDICT ( n -- )
   HERE DUP >R BLOAD
+  DUP 4 U< IF R> 2DROP EXIT THEN
   R@ 2 + @ R@ = 0= IF
     R> 2DROP ." OVERLAY WANTS A DIFFERENT ADDRESS" CR EXIT THEN
   R@ + DP !
@@ -877,14 +836,6 @@ VARIABLE GLA VARIABLE GLB
 \ thirteen bytes of room to grow, and the decimal-number parser that
 \ needed a few hundred had nowhere to go.
 \
-\ The main half needs no staging at all -- it is already in main memory,
-\ which is what BSAVE reads.  Only the auxiliary half has to be copied
-\ across, and that is eight kilobytes, not sixteen.  PAINT worked this
-\ way from the start; this is PICSAVE catching up with it.
-\
-\ AUXBANK is PAGE2, not RAMRD: it moves the $2000-$3FFF window only, so
-\ the code doing the copying stays where it is.  RAMRD would take the
-\ instruction fetches with it.
 $2000 CONSTANT PICLEN                   \ one bank's worth
 : PICROOM ( -- ok )
   UNUSED PICLEN < IF
@@ -894,18 +845,11 @@ $2000 CONSTANT PICLEN                   \ one bank's worth
   MAINBANK  $2000 PICLEN BSAVE          \ straight off the screen
   AUXBANK   $2000 HERE PICLEN MOVE      \ the other bank, through HERE
   MAINBANK  HERE PICLEN BSAVE ;
-\ Both halves come back through the staging area, and the main one cannot
-\ skip it: a file is a whole number of sectors, so eight kilobytes of
-\ picture arrives as 8448, and BLOADing that at $2000 writes the last
-\ 256 bytes over the start of the kernel at $4000.  It is still only
-\ eight kilobytes of staging, one half at a time.
 : PICLOAD ( nmain naux -- )
   PICROOM 0= IF 2DROP EXIT THEN
-  HERE BLOAD DROP
-  AUXBANK   HERE $2000 PICLEN MOVE
-  MAINBANK
-  HERE BLOAD DROP
-  HERE $2000 PICLEN MOVE ;
+  HERE BLOAD PICLEN <> IF DROP EXIT THEN
+  AUXBANK HERE $2000 PICLEN MOVE MAINBANK
+  HERE BLOAD PICLEN = IF HERE $2000 PICLEN MOVE THEN ;
 
 \ --- loading a library ------------------------------------------------------
 \ Libraries live on the system disk in drive 1; programs live on drive 2.
@@ -917,9 +861,9 @@ $2000 CONSTANT PICLEN                   \ one bank's worth
 : LIB ( -- )
   PARSE-NAME DUP 0= IF 2DROP ." LIB NAME" CR EXIT THEN
   DRV @ >R
-  R@ 1 <> IF 1 DRVSEL CATLOAD THEN
+  R@ 1 <> IF 1 SEL CATLOAD THEN
   FINDF DUP 0< IF DROP ." NOT ON THE SYSTEM DISK" CR ELSE LOAD THEN
-  R> DUP 1 <> IF DUP DRV ! DRVSEL CATLOAD FREE NFREE ! ELSE DROP THEN ;
+  R> DUP 1 <> IF SEL CATLOAD FREE NFREE ! ELSE DROP THEN ;
 
 \ --- help -------------------------------------------------------------------
 \ HELP alone prints the summary below.  HELP NAME looks NAME up in the
@@ -932,7 +876,7 @@ VARIABLE HWA VARIABLE HWL VARIABLE HON VARIABLE HHIT
 \ make unnecessary.
 VARIABLE HDRV
 : HRESTORE ( -- )
-  HDRV @ 1 <> IF HDRV @ DRVSEL CATLOAD FREE NFREE ! THEN ;
+  HDRV @ 1 <> IF HDRV @ SEL CATLOAD FREE NFREE ! THEN ;
 : HTOK? ( addr len -- f )               \ line's first token = the word?
   DUP HWL @ < IF 2DROP 0 EXIT THEN
   OVER HWL @ + C@ 32 <> OVER HWL @ <> AND IF 2DROP 0 EXIT THEN
@@ -948,7 +892,7 @@ VARIABLE HDRV
 : HELPW ( addr len -- )
   HWL ! HWA !
   DRV @ HDRV !
-  HDRV @ 1 <> IF 1 DRVSEL CATLOAD THEN
+  HDRV @ 1 <> IF 1 SEL CATLOAD THEN
   S" HELPTEXT" FINDF DUP 0< IF
     DROP ." NO HELPTEXT ON THE SYSTEM DISK" CR HRESTORE EXIT THEN
   FOPEN 0= IF ." CANNOT OPEN HELPTEXT" CR HRESTORE EXIT THEN
